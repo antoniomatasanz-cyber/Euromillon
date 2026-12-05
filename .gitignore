@@ -1,0 +1,14 @@
+/EuroSimple-apktool/
+/EuroSimple-apktool-rebuilt.apk
+/EuroSimple-jadx/.gradle/
+/EuroSimple-jadx/build/
+/EuroSimple-jadx/app/build/
+/EuroSimple-jadx/app/src/main/java/
+/EuroSimple-jadx/app/src/main/kotlin/
+/EuroSimple-jadx/app/src/main/lib/
+/EuroSimple-jadx/app/src/main/META-INF/
+/EuroSimple-jadx/app/src/main/DebugProbesKt.bin
+/EuroSimple-jadx/app/src/main/original/
+/EuroSimple-jadx/app/src/main/res/
+/EuroSimple-jadx/app/src/main/unknown/
+/EuroSimple-jadx/local.properties
