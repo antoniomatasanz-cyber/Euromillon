@@ -54,7 +54,7 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
 public final class MainActivity extends Activity {
-    private static final String APP_VERSION = "v1.2";
+    private static final String APP_VERSION = "v1.3";
     private static final String PREFS = "euromillon_local";
     private static final String PIN_SALT = "pin_salt";
     private static final String PIN_HASH = "pin_hash";
@@ -100,7 +100,8 @@ public final class MainActivity extends Activity {
     private LinearLayout navigation;
     private int page = PAGE_GENERATE;
     private int periodMonths = 6;
-    private Combination generated;
+    private int betCount = 1;
+    private final List<Combination> generatedBets = new ArrayList<>();
     private String generatedMethod = "";
     private String generatedLabel = "";
     private boolean authenticated;
@@ -491,6 +492,10 @@ public final class MainActivity extends Activity {
         pageLayout.addView(label("Elige el periodo y el criterio; cada bola se marcará como caliente, media o fría.", 14, MUTED, false));
         addGap(pageLayout, 16);
         addPeriodPicker(pageLayout);
+        addGap(pageLayout, 14);
+        addSectionTitle(pageLayout, "Apuestas a generar (1–5)");
+        addGap(pageLayout, 8);
+        addBetCountPicker(pageLayout);
         addGap(pageLayout, 18);
         addSectionTitle(pageLayout, "Criterio de generación");
         addAction(pageLayout, "Más frecuentes", "Elige entre los " + HOT_LIMIT_NUMBERS + " números y " + HOT_LIMIT_STARS + " estrellas más calientes.", new Runnable() {
@@ -506,36 +511,71 @@ public final class MainActivity extends Activity {
             @Override public void run() { generate("Aleatoria"); }
         });
 
-        if (generated != null) {
+        if (!generatedBets.isEmpty()) {
             FrequencyProfile profile = buildProfile(activeDraws());
             addGap(pageLayout, 18);
             LinearLayout card = section(pageLayout);
             card.setBackground(rounded(PANEL_ALT, 16, BORDER));
-            card.addView(label("Tu combinación · " + generatedLabel, 17, WHITE, true));
-            addGap(card, 6);
-            card.addView(label(buildTemperatureSummary(generated, profile), 12, MUTED, false));
+            String heading = generatedBets.size() == 1
+                    ? "Tu combinación · " + generatedLabel
+                    : "Tus " + generatedBets.size() + " apuestas · " + generatedLabel;
+            card.addView(label(heading, 17, WHITE, true));
             addGap(card, 10);
             addTemperatureLegend(card);
-            addGap(card, 14);
-            card.addView(label("Números", 12, MUTED, true));
-            addGap(card, 6);
-            addTemperatureBalls(card, generated.numbers, false, profile);
-            addGap(card, 12);
-            card.addView(label("Estrellas", 12, MUTED, true));
-            addGap(card, 6);
-            addTemperatureBalls(card, generated.stars, true, profile);
-            addGap(card, 14);
 
+            for (int i = 0; i < generatedBets.size(); i++) {
+                final int betIndex = i;
+                final Combination bet = generatedBets.get(i);
+                addGap(card, 14);
+                LinearLayout betCard = new LinearLayout(this);
+                betCard.setOrientation(LinearLayout.VERTICAL);
+                betCard.setPadding(dp(10), dp(10), dp(10), dp(10));
+                betCard.setBackground(rounded(NAVY, 12, BORDER));
+
+                if (generatedBets.size() > 1) {
+                    LinearLayout betHeader = new LinearLayout(this);
+                    betHeader.setGravity(Gravity.CENTER_VERTICAL);
+                    betHeader.addView(label("Apuesta " + (betIndex + 1), 14, GOLD, true),
+                            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                    TextView saveOne = label("Guardar", 12, WHITE, true);
+                    saveOne.setPadding(dp(8), dp(4), dp(8), dp(4));
+                    saveOne.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View view) {
+                            saved.add(0, new SavedCombination(generatedLabel + " · #" + (betIndex + 1),
+                                    new ArrayList<>(bet.numbers), new ArrayList<>(bet.stars)));
+                            persistSavedCombinations();
+                            message("Apuesta " + (betIndex + 1) + " guardada");
+                            renderPage();
+                        }
+                    });
+                    betHeader.addView(saveOne);
+                    betCard.addView(betHeader, matchWrap());
+                    addGap(betCard, 4);
+                }
+                betCard.addView(label(buildTemperatureSummary(bet, profile), 12, MUTED, false));
+                addGap(betCard, 10);
+                betCard.addView(label("Números", 12, MUTED, true));
+                addGap(betCard, 6);
+                addTemperatureBalls(betCard, bet.numbers, false, profile);
+                addGap(betCard, 10);
+                betCard.addView(label("Estrellas", 12, MUTED, true));
+                addGap(betCard, 6);
+                addTemperatureBalls(betCard, bet.stars, true, profile);
+                card.addView(betCard, matchWrap());
+            }
+
+            addGap(card, 14);
             LinearLayout buttonRow = new LinearLayout(this);
             buttonRow.setOrientation(LinearLayout.HORIZONTAL);
-            TextView save = actionButton("Guardar", true, null);
-            TextView regen = actionButton("Generar otra", false, null);
-            TextView copy = actionButton("Copiar", false, null);
-            buttonRow.addView(save, new LinearLayout.LayoutParams(0, dp(42), 1.1f));
-            LinearLayout.LayoutParams regenParams = new LinearLayout.LayoutParams(0, dp(42), 1.2f);
+            TextView save = actionButton(generatedBets.size() == 1 ? "Guardar" : "Guardar todas", true, null);
+            TextView regen = actionButton(generatedBets.size() == 1 ? "Generar otra" : "Generar otras", false, null);
+            TextView copy = actionButton(generatedBets.size() == 1 ? "Copiar" : "Copiar todas", false, null);
+            buttonRow.addView(save, new LinearLayout.LayoutParams(0, dp(42), 1.15f));
+            LinearLayout.LayoutParams regenParams = new LinearLayout.LayoutParams(0, dp(42), 1.15f);
             regenParams.leftMargin = dp(8);
             buttonRow.addView(regen, regenParams);
-            LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(0, dp(42), 0.9f);
+            LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(0, dp(42), 1.0f);
             copyParams.leftMargin = dp(8);
             buttonRow.addView(copy, copyParams);
             card.addView(buttonRow, matchWrap());
@@ -543,10 +583,18 @@ public final class MainActivity extends Activity {
             save.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
-                    saved.add(0, new SavedCombination(generatedLabel,
-                            new ArrayList<>(generated.numbers), new ArrayList<>(generated.stars)));
+                    for (int i = generatedBets.size() - 1; i >= 0; i--) {
+                        Combination bet = generatedBets.get(i);
+                        String labelText = generatedBets.size() == 1
+                                ? generatedLabel
+                                : generatedLabel + " · #" + (i + 1);
+                        saved.add(0, new SavedCombination(labelText,
+                                new ArrayList<>(bet.numbers), new ArrayList<>(bet.stars)));
+                    }
                     persistSavedCombinations();
-                    message("Combinación guardada");
+                    message(generatedBets.size() == 1
+                            ? "Combinación guardada"
+                            : generatedBets.size() + " apuestas guardadas");
                     renderPage();
                 }
             });
@@ -559,7 +607,7 @@ public final class MainActivity extends Activity {
             copy.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
-                    copyCombination(generated);
+                    copyCombinations(generatedBets);
                 }
             });
         }
@@ -825,6 +873,28 @@ public final class MainActivity extends Activity {
         parent.addView(row, matchWrap());
     }
 
+    private void addBetCountPicker(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 1; i <= 5; i++) {
+            final int count = i;
+            TextView option = actionButton(String.valueOf(count), betCount == count, null);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(42), 1);
+            if (i > 1) {
+                params.leftMargin = dp(6);
+            }
+            option.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    betCount = count;
+                    renderPage();
+                }
+            });
+            row.addView(option, params);
+        }
+        parent.addView(row, matchWrap());
+    }
+
     private void addAction(LinearLayout parent, String title, String subtitle, final Runnable action) {
         LinearLayout card = section(parent);
         card.setClickable(true);
@@ -889,6 +959,23 @@ public final class MainActivity extends Activity {
             return;
         }
         FrequencyProfile profile = buildProfile(draws);
+        generatedBets.clear();
+        for (int i = 0; i < betCount; i++) {
+            Combination candidate = null;
+            for (int attempt = 0; attempt < 25; attempt++) {
+                candidate = generateSingle(method, profile);
+                if (!containsCombination(generatedBets, candidate)) {
+                    break;
+                }
+            }
+            generatedBets.add(candidate);
+        }
+        generatedMethod = method;
+        generatedLabel = method + " · " + periodMonths + " meses";
+        renderPage();
+    }
+
+    private Combination generateSingle(String method, FrequencyProfile profile) {
         List<Integer> numbers;
         List<Integer> stars;
         if ("Aleatoria".equals(method)) {
@@ -904,10 +991,16 @@ public final class MainActivity extends Activity {
             numbers = pickFromPool(profile.coldNumbers, 5);
             stars = pickFromPool(profile.coldStars, 2);
         }
-        generated = new Combination(numbers, stars);
-        generatedMethod = method;
-        generatedLabel = method + " · " + periodMonths + " meses";
-        renderPage();
+        return new Combination(numbers, stars);
+    }
+
+    private boolean containsCombination(List<Combination> list, Combination candidate) {
+        for (Combination item : list) {
+            if (item.numbers.equals(candidate.numbers) && item.stars.equals(candidate.stars)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private List<Integer> pickFromPool(Set<Integer> pool, int amount) {
@@ -1084,20 +1177,38 @@ public final class MainActivity extends Activity {
     }
 
     private void copyCombination(Combination combo) {
-        StringBuilder text = new StringBuilder("EuroMillón -> Números: ");
-        for (int i = 0; i < combo.numbers.size(); i++) {
-            if (i > 0) text.append(" ");
-            text.append(String.format(Locale.ROOT, "%02d", combo.numbers.get(i)));
-        }
-        text.append(" | Estrellas: ");
-        for (int i = 0; i < combo.stars.size(); i++) {
-            if (i > 0) text.append(" ");
-            text.append(String.format(Locale.ROOT, "%02d", combo.stars.get(i)));
+        copyCombinations(Collections.singletonList(combo));
+    }
+
+    private void copyCombinations(List<Combination> combos) {
+        StringBuilder text = new StringBuilder();
+        for (int c = 0; c < combos.size(); c++) {
+            Combination combo = combos.get(c);
+            if (c > 0) {
+                text.append("\n");
+            }
+            if (combos.size() > 1) {
+                text.append("Apuesta ").append(c + 1).append(": ");
+            } else {
+                text.append("EuroMillón -> ");
+            }
+            text.append("Números: ");
+            for (int i = 0; i < combo.numbers.size(); i++) {
+                if (i > 0) text.append(" ");
+                text.append(String.format(Locale.ROOT, "%02d", combo.numbers.get(i)));
+            }
+            text.append(" | Estrellas: ");
+            for (int i = 0; i < combo.stars.size(); i++) {
+                if (i > 0) text.append(" ");
+                text.append(String.format(Locale.ROOT, "%02d", combo.stars.get(i)));
+            }
         }
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard != null) {
             clipboard.setPrimaryClip(ClipData.newPlainText("EuroMillón", text.toString()));
-            message("Combinación copiada al portapapeles");
+            message(combos.size() == 1
+                    ? "Combinación copiada al portapapeles"
+                    : combos.size() + " apuestas copiadas al portapapeles");
         }
     }
 
