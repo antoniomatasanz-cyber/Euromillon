@@ -1,12 +1,18 @@
 package com.eurosimple.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.util.Base64;
@@ -34,39 +40,68 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
 public final class MainActivity extends Activity {
+    private static final String APP_VERSION = "v1.2";
     private static final String PREFS = "euromillon_local";
     private static final String PIN_SALT = "pin_salt";
     private static final String PIN_HASH = "pin_hash";
+    private static final String PIN_ENABLED = "pin_enabled";
     private static final String SAVED_COMBINATIONS = "saved_combinations";
+    private static final String CUSTOM_DRAWS = "custom_draws";
+
+    private static final int HOT_LIMIT_NUMBERS = 12;
+    private static final int COLD_LIMIT_NUMBERS = 12;
+    private static final int HOT_LIMIT_STARS = 4;
+    private static final int COLD_LIMIT_STARS = 4;
+
     private static final int NAVY = Color.rgb(9, 20, 42);
     private static final int PANEL = Color.rgb(19, 36, 66);
+    private static final int PANEL_ALT = Color.rgb(26, 48, 86);
+    private static final int BORDER = Color.rgb(45, 73, 120);
     private static final int BLUE = Color.rgb(43, 111, 209);
     private static final int GOLD = Color.rgb(255, 193, 7);
     private static final int WHITE = Color.rgb(244, 247, 252);
     private static final int MUTED = Color.rgb(169, 184, 207);
+    private static final int HOT_COLOR = Color.rgb(255, 107, 53);
+    private static final int HOT_BG = Color.argb(46, 255, 107, 53);
+    private static final int COLD_COLOR = Color.rgb(79, 195, 247);
+    private static final int COLD_BG = Color.argb(42, 79, 195, 247);
+    private static final int MATCH_COLOR = Color.rgb(52, 211, 153);
+    private static final int DANGER_COLOR = Color.rgb(220, 76, 100);
+
     private static final int PAGE_GENERATE = 0;
     private static final int PAGE_HISTORY = 1;
     private static final int PAGE_STATS = 2;
     private static final int PAGE_SAVED = 3;
 
+    private static final int TEMP_COLD = -1;
+    private static final int TEMP_NEUTRAL = 0;
+    private static final int TEMP_HOT = 1;
+
     private SharedPreferences preferences;
-    private List<Draw> draws3m;
-    private List<Draw> draws6m;
+    private List<Draw> baseDraws3m;
+    private List<Draw> baseDraws6m;
+    private final List<Draw> customDraws = new ArrayList<>();
     private final List<SavedCombination> saved = new ArrayList<>();
     private FrameLayout content;
     private LinearLayout navigation;
     private int page = PAGE_GENERATE;
     private int periodMonths = 6;
     private Combination generated;
+    private String generatedMethod = "";
     private String generatedLabel = "";
     private boolean authenticated;
     private boolean showingPin;
@@ -79,21 +114,26 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(NAVY);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         preferences = getSharedPreferences(PREFS, MODE_PRIVATE);
-        draws3m = readDraws("historico_3m.json");
-        draws6m = readDraws("historico_6m.json");
+        baseDraws3m = readDraws("historico_3m.json", false);
+        baseDraws6m = readDraws("historico_6m.json", false);
+        readCustomDraws();
         readSavedCombinations();
         showPresentation();
-        new Handler().postDelayed(new Runnable() {
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override
             public void run() {
-                showPinScreen(!hasPin());
+                if (!isPinEnabled()) {
+                    enterMainApp();
+                } else {
+                    showPinScreen(!hasPin());
+                }
             }
-        }, 850);
+        }, 700);
     }
 
     @Override
     protected void onStop() {
-        if (authenticated && !showingPin) {
+        if (authenticated && !showingPin && isPinEnabled() && hasPin()) {
             requireUnlockOnResume = true;
         }
         super.onStop();
@@ -102,7 +142,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        if (requireUnlockOnResume && authenticated) {
+        if (requireUnlockOnResume && authenticated && isPinEnabled() && hasPin()) {
             requireUnlockOnResume = false;
             showPinScreen(false);
         }
@@ -122,7 +162,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams titleParams = matchWrap();
         titleParams.topMargin = dp(18);
         splash.addView(title, titleParams);
-        TextView subtitle = label("Sorteos, estadísticas y tus combinaciones", 14, MUTED, false);
+        TextView subtitle = label("Sorteos, temperaturas y tus combinaciones · " + APP_VERSION, 14, MUTED, false);
         subtitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subtitleParams = matchWrap();
         subtitleParams.topMargin = dp(8);
@@ -161,9 +201,27 @@ public final class MainActivity extends Activity {
         } else {
             confirmation = null;
         }
+
+        final boolean[] visible = {false};
+        final TextView toggleVisibility = actionButton("Mostrar PIN", false, null);
+        LinearLayout.LayoutParams toggleParams = matchWrap();
+        toggleParams.topMargin = dp(10);
+        layout.addView(toggleVisibility, toggleParams);
+        toggleVisibility.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                visible[0] = !visible[0];
+                applyPinVisibility(pin, visible[0]);
+                if (confirmation != null) {
+                    applyPinVisibility(confirmation, visible[0]);
+                }
+                toggleVisibility.setText(visible[0] ? "Ocultar PIN" : "Mostrar PIN");
+            }
+        });
+
         TextView enter = actionButton(setup ? "Guardar PIN" : "Entrar", true, null);
         LinearLayout.LayoutParams enterParams = matchWrap();
-        enterParams.topMargin = dp(20);
+        enterParams.topMargin = dp(16);
         layout.addView(enter, enterParams);
         enter.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -175,6 +233,7 @@ public final class MainActivity extends Activity {
                     } else if (!value.equals(confirmation.getText().toString())) {
                         confirmation.setError("Los PIN no coinciden");
                     } else {
+                        setPinEnabled(true);
                         storePin(value);
                         enterMainApp();
                     }
@@ -186,41 +245,88 @@ public final class MainActivity extends Activity {
                 }
             }
         });
+
+        if (setup) {
+            TextView skip = actionButton("Usar sin PIN", false, null);
+            LinearLayout.LayoutParams skipParams = matchWrap();
+            skipParams.topMargin = dp(10);
+            layout.addView(skip, skipParams);
+            skip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    setPinEnabled(false);
+                    enterMainApp();
+                }
+            });
+        }
         setContentView(layout);
     }
 
     private void showChangePinScreen() {
+        showingPin = true;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(NAVY);
+        root.setFitsSystemWindows(true);
+
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER);
-        layout.setPadding(dp(28), dp(24), dp(28), dp(24));
-        layout.setBackgroundColor(NAVY);
-        TextView title = label("Cambiar PIN", 27, WHITE, true);
+        layout.setGravity(Gravity.CENTER_HORIZONTAL);
+        layout.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+        final boolean currentlyHasPin = hasPin();
+        final boolean currentlyEnabled = isPinEnabled() && currentlyHasPin;
+
+        TextView title = label("Seguridad y PIN", 26, WHITE, true);
         title.setGravity(Gravity.CENTER);
         layout.addView(title, matchWrap());
-        TextView hint = label("El PIN actual se reemplazará tras confirmar el nuevo.", 14, MUTED, false);
+        TextView hint = label(currentlyEnabled
+                ? "El bloqueo con PIN está activo."
+                : "El bloqueo con PIN está desactivado.", 14, currentlyEnabled ? GOLD : MUTED, true);
         hint.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams hintParams = matchWrap();
-        hintParams.topMargin = dp(10);
-        hintParams.bottomMargin = dp(20);
+        hintParams.topMargin = dp(8);
+        hintParams.bottomMargin = dp(18);
         layout.addView(hint, hintParams);
-        final EditText current = pinField("PIN actual");
+
+        final EditText current = currentlyHasPin ? pinField("PIN actual") : null;
+        if (current != null) {
+            layout.addView(current, matchWrap());
+            addGap(layout, 10);
+        }
         final EditText next = pinField("Nuevo PIN (4–8 cifras)");
         final EditText repeat = pinField("Repite el nuevo PIN");
-        layout.addView(current, matchWrap());
-        addGap(layout, 10);
         layout.addView(next, matchWrap());
         addGap(layout, 10);
         layout.addView(repeat, matchWrap());
-        TextView save = actionButton("Actualizar PIN", true, null);
+
+        final boolean[] visible = {false};
+        final TextView toggleVisibility = actionButton("Mostrar cifras", false, null);
+        LinearLayout.LayoutParams toggleParams = matchWrap();
+        toggleParams.topMargin = dp(10);
+        layout.addView(toggleVisibility, toggleParams);
+        toggleVisibility.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                visible[0] = !visible[0];
+                if (current != null) {
+                    applyPinVisibility(current, visible[0]);
+                }
+                applyPinVisibility(next, visible[0]);
+                applyPinVisibility(repeat, visible[0]);
+                toggleVisibility.setText(visible[0] ? "Ocultar cifras" : "Mostrar cifras");
+            }
+        });
+
+        TextView save = actionButton(currentlyHasPin ? "Actualizar y activar PIN" : "Crear y activar PIN", true, null);
         LinearLayout.LayoutParams saveParams = matchWrap();
-        saveParams.topMargin = dp(20);
+        saveParams.topMargin = dp(16);
         layout.addView(save, saveParams);
         save.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 String newPin = next.getText().toString();
-                if (!verifyPin(current.getText().toString())) {
+                if (current != null && !verifyPin(current.getText().toString())) {
                     current.setError("PIN actual incorrecto");
                 } else if (!isValidPin(newPin)) {
                     next.setError("Usa entre 4 y 8 cifras");
@@ -228,11 +334,39 @@ public final class MainActivity extends Activity {
                     repeat.setError("Los PIN no coinciden");
                 } else {
                     storePin(newPin);
+                    setPinEnabled(true);
                     renderMain();
-                    message("PIN actualizado");
+                    message("PIN actualizado y activado");
                 }
             }
         });
+
+        if (currentlyHasPin) {
+            TextView toggleLock = actionButton(currentlyEnabled ? "Desactivar bloqueo por PIN" : "Reactivar PIN guardado",
+                    false, null);
+            LinearLayout.LayoutParams lockParams = matchWrap();
+            lockParams.topMargin = dp(10);
+            layout.addView(toggleLock, lockParams);
+            toggleLock.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    if (currentlyEnabled) {
+                        if (!verifyPin(current.getText().toString())) {
+                            current.setError("Introduce tu PIN actual para desactivarlo");
+                            return;
+                        }
+                        setPinEnabled(false);
+                        renderMain();
+                        message("Bloqueo por PIN desactivado");
+                    } else {
+                        setPinEnabled(true);
+                        renderMain();
+                        message("Bloqueo por PIN activado");
+                    }
+                }
+            });
+        }
+
         TextView cancel = actionButton("Volver", false, null);
         LinearLayout.LayoutParams cancelParams = matchWrap();
         cancelParams.topMargin = dp(10);
@@ -243,7 +377,19 @@ public final class MainActivity extends Activity {
                 renderMain();
             }
         });
-        setContentView(layout);
+
+        root.addView(scrollView(layout), matchWrap());
+        setContentView(root);
+    }
+
+    private void applyPinVisibility(EditText field, boolean visible) {
+        int pos = field.getSelectionEnd();
+        field.setInputType(visible
+                ? InputType.TYPE_CLASS_NUMBER
+                : (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD));
+        if (pos >= 0) {
+            field.setSelection(Math.min(pos, field.getText().length()));
+        }
     }
 
     private void enterMainApp() {
@@ -266,13 +412,17 @@ public final class MainActivity extends Activity {
         ImageView logo = new ImageView(this);
         logo.setImageResource(getApplicationInfo().icon);
         header.addView(logo, new LinearLayout.LayoutParams(dp(38), dp(38)));
-        TextView title = label("EuroMillón", 20, WHITE, true);
+        LinearLayout titleWrap = new LinearLayout(this);
+        titleWrap.setOrientation(LinearLayout.VERTICAL);
+        titleWrap.addView(label("EuroMillón", 19, WHITE, true));
+        titleWrap.addView(label(APP_VERSION + " · " + (isPinEnabled() && hasPin() ? "PIN activo" : "Sin PIN"),
+                11, MUTED, false));
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         titleParams.leftMargin = dp(10);
-        header.addView(title, titleParams);
+        header.addView(titleWrap, titleParams);
         TextView pinButton = actionButton("PIN", false, null);
-        header.addView(pinButton, new LinearLayout.LayoutParams(dp(62), dp(40)));
+        header.addView(pinButton, new LinearLayout.LayoutParams(dp(64), dp(40)));
         pinButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
@@ -280,7 +430,7 @@ public final class MainActivity extends Activity {
             }
         });
         screen.addView(header, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(58)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(60)));
 
         content = new FrameLayout(this);
         LinearLayout.LayoutParams contentParams = new LinearLayout.LayoutParams(
@@ -338,81 +488,161 @@ public final class MainActivity extends Activity {
     private LinearLayout buildGeneratePage() {
         LinearLayout pageLayout = pageLayout();
         pageLayout.addView(label("Genera una combinación", 23, WHITE, true));
-        pageLayout.addView(label("Elige el periodo y el criterio de selección.", 14, MUTED, false));
+        pageLayout.addView(label("Elige el periodo y el criterio; cada bola se marcará como caliente, media o fría.", 14, MUTED, false));
         addGap(pageLayout, 16);
         addPeriodPicker(pageLayout);
         addGap(pageLayout, 18);
         addSectionTitle(pageLayout, "Criterio de generación");
-        addAction(pageLayout, "Más frecuentes", "Usa los números que más han salido.", new Runnable() {
+        addAction(pageLayout, "Más frecuentes", "Elige entre los " + HOT_LIMIT_NUMBERS + " números y " + HOT_LIMIT_STARS + " estrellas más calientes.", new Runnable() {
             @Override public void run() { generate("Más frecuentes"); }
         });
-        addAction(pageLayout, "Menos frecuentes", "Usa los números que menos han salido.", new Runnable() {
+        addAction(pageLayout, "Menos frecuentes", "Elige entre los " + COLD_LIMIT_NUMBERS + " números y " + COLD_LIMIT_STARS + " estrellas más fríos.", new Runnable() {
             @Override public void run() { generate("Menos frecuentes"); }
         });
-        addAction(pageLayout, "Mixta 80/20", "Combina números frecuentes y poco frecuentes.", new Runnable() {
+        addAction(pageLayout, "Mixta 80/20", "4 números calientes + 1 frío, y 1 estrella caliente + 1 fría.", new Runnable() {
             @Override public void run() { generate("Mixta 80/20"); }
         });
-        addAction(pageLayout, "Aleatoria", "Elige números sin repetir al azar.", new Runnable() {
+        addAction(pageLayout, "Aleatoria", "Elige números al azar y señala cuáles son calientes o fríos.", new Runnable() {
             @Override public void run() { generate("Aleatoria"); }
         });
+
         if (generated != null) {
+            FrequencyProfile profile = buildProfile(activeDraws());
             addGap(pageLayout, 18);
             LinearLayout card = section(pageLayout);
+            card.setBackground(rounded(PANEL_ALT, 16, BORDER));
             card.addView(label("Tu combinación · " + generatedLabel, 17, WHITE, true));
+            addGap(card, 6);
+            card.addView(label(buildTemperatureSummary(generated, profile), 12, MUTED, false));
+            addGap(card, 10);
+            addTemperatureLegend(card);
             addGap(card, 14);
-            addBalls(card, generated.numbers, false);
-            addGap(card, 8);
-            addBalls(card, generated.stars, true);
+            card.addView(label("Números", 12, MUTED, true));
+            addGap(card, 6);
+            addTemperatureBalls(card, generated.numbers, false, profile);
             addGap(card, 12);
-            TextView save = actionButton("Guardar combinación", true, null);
-            card.addView(save, matchWrap());
+            card.addView(label("Estrellas", 12, MUTED, true));
+            addGap(card, 6);
+            addTemperatureBalls(card, generated.stars, true, profile);
+            addGap(card, 14);
+
+            LinearLayout buttonRow = new LinearLayout(this);
+            buttonRow.setOrientation(LinearLayout.HORIZONTAL);
+            TextView save = actionButton("Guardar", true, null);
+            TextView regen = actionButton("Generar otra", false, null);
+            TextView copy = actionButton("Copiar", false, null);
+            buttonRow.addView(save, new LinearLayout.LayoutParams(0, dp(42), 1.1f));
+            LinearLayout.LayoutParams regenParams = new LinearLayout.LayoutParams(0, dp(42), 1.2f);
+            regenParams.leftMargin = dp(8);
+            buttonRow.addView(regen, regenParams);
+            LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(0, dp(42), 0.9f);
+            copyParams.leftMargin = dp(8);
+            buttonRow.addView(copy, copyParams);
+            card.addView(buttonRow, matchWrap());
+
             save.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
-                    saved.add(new SavedCombination(generatedLabel,
+                    saved.add(0, new SavedCombination(generatedLabel,
                             new ArrayList<>(generated.numbers), new ArrayList<>(generated.stars)));
                     persistSavedCombinations();
                     message("Combinación guardada");
                     renderPage();
                 }
             });
+            regen.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    generate(generatedMethod);
+                }
+            });
+            copy.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    copyCombination(generated);
+                }
+            });
         }
         addGap(pageLayout, 12);
-        pageLayout.addView(label("Las frecuencias describen sorteos pasados y no predicen los próximos resultados.", 12, MUTED, false));
+        pageLayout.addView(label("Las frecuencias describen sorteos pasados (" + activeDraws().size()
+                + " sorteos en " + periodMonths + " meses) y no predicen resultados futuros.", 12, MUTED, false));
         return pageLayout;
     }
 
     private LinearLayout buildHistoryPage() {
         LinearLayout pageLayout = pageLayout();
         pageLayout.addView(label("Historial de sorteos", 23, WHITE, true));
-        pageLayout.addView(label("Resultados incluidos en los datos de la app.", 14, MUTED, false));
+        pageLayout.addView(label("Incluye los datos base y los sorteos que añadas en el móvil.", 14, MUTED, false));
         addGap(pageLayout, 14);
         addPeriodPicker(pageLayout);
-        addGap(pageLayout, 8);
+        addGap(pageLayout, 10);
+
+        TextView addDrawButton = actionButton("+ Añadir sorteo manualmente", true, null);
+        pageLayout.addView(addDrawButton, matchWrap());
+        addDrawButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                showAddDrawDialog();
+            }
+        });
+
+        addGap(pageLayout, 10);
         List<Draw> draws = activeDraws();
-        pageLayout.addView(label(draws.size() + " sorteos · últimos " + periodMonths + " meses", 13, MUTED, false));
-        for (Draw draw : draws) {
+        String latestDate = draws.isEmpty() ? "-" : draws.get(0).date;
+        pageLayout.addView(label(draws.size() + " sorteos · últimos " + periodMonths
+                + " meses (último: " + latestDate + ")", 13, MUTED, false));
+
+        for (final Draw draw : draws) {
             LinearLayout card = section(pageLayout);
-            card.addView(label(draw.date, 15, WHITE, true));
+            LinearLayout headerRow = new LinearLayout(this);
+            headerRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView dateText = label(draw.date + (draw.custom ? " · Añadido" : ""), 15,
+                    draw.custom ? GOLD : WHITE, true);
+            headerRow.addView(dateText, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            if (draw.custom) {
+                TextView remove = label("Eliminar", 12, DANGER_COLOR, true);
+                remove.setPadding(dp(8), dp(4), dp(8), dp(4));
+                remove.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View view) {
+                        customDraws.remove(draw);
+                        persistCustomDraws();
+                        message("Sorteo eliminado");
+                        renderPage();
+                    }
+                });
+                headerRow.addView(remove);
+            }
+            card.addView(headerRow, matchWrap());
             addGap(card, 10);
-            addBalls(card, draw.numbers, false);
+            addBalls(card, draw.numbers, false, null);
             addGap(card, 6);
-            addBalls(card, draw.stars, true);
+            addBalls(card, draw.stars, true, null);
         }
         return pageLayout;
     }
 
     private LinearLayout buildStatsPage() {
         LinearLayout pageLayout = pageLayout();
-        pageLayout.addView(label("Números más fríos y calientes", 22, WHITE, true));
-        pageLayout.addView(label("Frecuencia de aparición en el periodo elegido.", 14, MUTED, false));
+        pageLayout.addView(label("Números fríos y calientes", 22, WHITE, true));
+        pageLayout.addView(label("Top " + HOT_LIMIT_NUMBERS + " calientes y " + COLD_LIMIT_NUMBERS
+                + " fríos en números; top " + HOT_LIMIT_STARS + " en estrellas.", 14, MUTED, false));
         addGap(pageLayout, 14);
         addPeriodPicker(pageLayout);
-        Counts counts = count(activeDraws());
-        addFrequencySection(pageLayout, "Números más calientes", counts.numbers, true, 10, false);
-        addFrequencySection(pageLayout, "Números más fríos", counts.numbers, false, 10, false);
-        addFrequencySection(pageLayout, "Estrellas más calientes", counts.stars, true, 5, true);
-        addFrequencySection(pageLayout, "Estrellas más frías", counts.stars, false, 5, true);
+        List<Draw> draws = activeDraws();
+        addGap(pageLayout, 8);
+        pageLayout.addView(label("Base de análisis: " + draws.size() + " sorteos (" + periodMonths + " meses)",
+                13, MUTED, false));
+        FrequencyProfile profile = buildProfile(draws);
+        addFrequencySection(pageLayout, "Números más calientes (Top " + HOT_LIMIT_NUMBERS + ")",
+                profile.numberCounts, true, HOT_LIMIT_NUMBERS, false, profile);
+        addFrequencySection(pageLayout, "Números más fríos (" + COLD_LIMIT_NUMBERS + " menos frecuentes)",
+                profile.numberCounts, false, COLD_LIMIT_NUMBERS, false, profile);
+        addFrequencySection(pageLayout, "Estrellas más calientes (Top " + HOT_LIMIT_STARS + ")",
+                profile.starCounts, true, HOT_LIMIT_STARS, true, profile);
+        addFrequencySection(pageLayout, "Estrellas más frías (" + COLD_LIMIT_STARS + " menos frecuentes)",
+                profile.starCounts, false, COLD_LIMIT_STARS, true, profile);
         addGap(pageLayout, 12);
         pageLayout.addView(label("Los sorteos son aleatorios: una frecuencia pasada no cambia la probabilidad futura.", 12, MUTED, false));
         return pageLayout;
@@ -421,26 +651,54 @@ public final class MainActivity extends Activity {
     private LinearLayout buildSavedPage() {
         LinearLayout pageLayout = pageLayout();
         pageLayout.addView(label("Combinaciones guardadas", 23, WHITE, true));
-        pageLayout.addView(label("Se conservan en este dispositivo.", 14, MUTED, false));
+        pageLayout.addView(label("Incluye estado caliente/frío (" + periodMonths + "m) y aciertos frente al último sorteo.", 14, MUTED, false));
         addGap(pageLayout, 12);
         if (saved.isEmpty()) {
             LinearLayout empty = section(pageLayout);
-            empty.addView(label("Todavía no tienes combinaciones guardadas. Genera una y pulsa «Guardar combinación».", 15, MUTED, false));
+            empty.addView(label("Todavía no tienes combinaciones guardadas. Genera una y pulsa «Guardar».", 15, MUTED, false));
             return pageLayout;
         }
+        List<Draw> draws = activeDraws();
+        FrequencyProfile profile = buildProfile(draws);
+        Draw latest = draws.isEmpty() ? null : draws.get(0);
+        Set<Integer> latestNumbers = latest != null ? new HashSet<>(latest.numbers) : Collections.<Integer>emptySet();
+        Set<Integer> latestStars = latest != null ? new HashSet<>(latest.stars) : Collections.<Integer>emptySet();
+
         for (int i = 0; i < saved.size(); i++) {
             final int index = i;
-            SavedCombination item = saved.get(i);
+            final SavedCombination item = saved.get(i);
             LinearLayout card = section(pageLayout);
             card.addView(label(item.label, 16, WHITE, true));
+            if (latest != null) {
+                int numHits = countHits(item.numbers, latestNumbers);
+                int starHits = countHits(item.stars, latestStars);
+                addGap(card, 4);
+                card.addView(label("Último sorteo (" + latest.date + "): " + numHits + " núm. + " + starHits + " est.",
+                        12, (numHits > 0 || starHits > 0) ? MATCH_COLOR : MUTED, numHits >= 2));
+            }
             addGap(card, 10);
-            addBalls(card, item.numbers, false);
-            addGap(card, 6);
-            addBalls(card, item.stars, true);
-            addGap(card, 10);
+            addTemperatureBalls(card, item.numbers, false, profile, latestNumbers);
+            addGap(card, 8);
+            addTemperatureBalls(card, item.stars, true, profile, latestStars);
+            addGap(card, 12);
+
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            TextView copy = actionButton("Copiar", false, null);
             TextView delete = actionButton("Eliminar", false, null);
-            card.addView(delete, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
+            delete.setBackground(rounded(DANGER_COLOR, 12, 0));
+            actions.addView(copy, new LinearLayout.LayoutParams(0, dp(40), 1));
+            LinearLayout.LayoutParams delParams = new LinearLayout.LayoutParams(0, dp(40), 1);
+            delParams.leftMargin = dp(8);
+            actions.addView(delete, delParams);
+            card.addView(actions, matchWrap());
+
+            copy.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    copyCombination(new Combination(item.numbers, item.stars));
+                }
+            });
             delete.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
@@ -451,6 +709,102 @@ public final class MainActivity extends Activity {
             });
         }
         return pageLayout;
+    }
+
+    private void showAddDrawDialog() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(14), dp(20), dp(8));
+
+        final EditText dateInput = dialogInput("Fecha (AAAA-MM-DD)",
+                new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date()),
+                InputType.TYPE_CLASS_TEXT);
+        final EditText numbersInput = dialogInput("5 números (ej: 4 15 23 38 49)", "",
+                InputType.TYPE_CLASS_TEXT);
+        final EditText starsInput = dialogInput("2 estrellas (ej: 2 9)", "",
+                InputType.TYPE_CLASS_TEXT);
+
+        form.addView(dateInput);
+        addGap(form, 10);
+        form.addView(numbersInput);
+        addGap(form, 10);
+        form.addView(starsInput);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Nuevo sorteo")
+                .setView(form)
+                .setPositiveButton("Guardar", null)
+                .setNegativeButton("Cancelar", null)
+                .create();
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface dialogInterface) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View view) {
+                        String date = dateInput.getText().toString().trim();
+                        if (!date.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                            dateInput.setError("Usa formato AAAA-MM-DD");
+                            return;
+                        }
+                        List<Integer> nums = parseDistinctValues(numbersInput.getText().toString(), 5, 1, 50);
+                        if (nums == null) {
+                            numbersInput.setError("Introduce 5 números distintos entre 1 y 50");
+                            return;
+                        }
+                        List<Integer> stars = parseDistinctValues(starsInput.getText().toString(), 2, 1, 12);
+                        if (stars == null) {
+                            starsInput.setError("Introduce 2 estrellas distintas entre 1 y 12");
+                            return;
+                        }
+                        customDraws.add(new Draw(date, nums, stars, true));
+                        persistCustomDraws();
+                        dialog.dismiss();
+                        message("Sorteo añadido");
+                        renderPage();
+                    }
+                });
+            }
+        });
+        dialog.show();
+    }
+
+    private EditText dialogInput(String hint, String initial, int inputType) {
+        EditText input = new EditText(this);
+        input.setHint(hint);
+        input.setText(initial);
+        input.setInputType(inputType);
+        input.setSingleLine(true);
+        return input;
+    }
+
+    private List<Integer> parseDistinctValues(String raw, int expectedCount, int min, int max) {
+        String trimmed = raw == null ? "" : raw.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String[] parts = trimmed.split("[,;\\s-]+");
+        List<Integer> result = new ArrayList<>();
+        Set<Integer> seen = new HashSet<>();
+        for (String part : parts) {
+            if (part.isEmpty()) {
+                continue;
+            }
+            try {
+                int val = Integer.parseInt(part);
+                if (val < min || val > max || !seen.add(val)) {
+                    return null;
+                }
+                result.add(val);
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        if (result.size() != expectedCount) {
+            return null;
+        }
+        Collections.sort(result);
+        return result;
     }
 
     private void addPeriodPicker(LinearLayout parent) {
@@ -484,44 +838,41 @@ public final class MainActivity extends Activity {
     }
 
     private void addFrequencySection(LinearLayout parent, String title, final int[] frequencies,
-                                     final boolean hottest, int limit, boolean stars) {
+                                     final boolean hottest, int limit, boolean stars,
+                                     FrequencyProfile profile) {
         addGap(parent, 12);
         LinearLayout card = section(parent);
-        card.addView(label(title, 17, WHITE, true));
+        card.addView(label(title, 17, hottest ? HOT_COLOR : COLD_COLOR, true));
         addGap(card, 10);
-        List<Integer> values = new ArrayList<>();
-        int last = stars ? 12 : 50;
-        for (int i = 1; i <= last; i++) {
-            values.add(i);
+        List<Integer> values = stars ? profile.rankedStarsDesc : profile.rankedNumbersDesc;
+        List<Integer> ordered = new ArrayList<>(values);
+        if (!hottest) {
+            ordered = rankedValues(frequencies, stars ? 12 : 50, stars ? 12 : 50, false);
         }
-        Collections.sort(values, new Comparator<Integer>() {
-            @Override
-            public int compare(Integer left, Integer right) {
-                int byFrequency = hottest
-                        ? Integer.compare(frequencies[right], frequencies[left])
-                        : Integer.compare(frequencies[left], frequencies[right]);
-                return byFrequency != 0 ? byFrequency : Integer.compare(left, right);
-            }
-        });
-        int count = Math.min(limit, values.size());
-        for (int start = 0; start < count; start += 5) {
+        int count = Math.min(limit, ordered.size());
+        for (int start = 0; start < count; start += 4) {
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            for (int i = start; i < Math.min(start + 5, count); i++) {
-                int value = values.get(i);
-                LinearLayout cell = new LinearLayout(this);
-                cell.setOrientation(LinearLayout.VERTICAL);
-                cell.setGravity(Gravity.CENTER);
-                TextView ball = ball(value, stars);
-                cell.addView(ball, new LinearLayout.LayoutParams(dp(36), dp(36)));
-                TextView frequency = label(frequencies[value] + " veces", 10, MUTED, false);
-                frequency.setGravity(Gravity.CENTER);
-                LinearLayout.LayoutParams frequencyParams = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                frequencyParams.topMargin = dp(4);
-                cell.addView(frequency, frequencyParams);
-                row.addView(cell, new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            for (int i = start; i < start + 4; i++) {
+                if (i < count) {
+                    int value = ordered.get(i);
+                    LinearLayout cell = new LinearLayout(this);
+                    cell.setOrientation(LinearLayout.VERTICAL);
+                    cell.setGravity(Gravity.CENTER);
+                    int temp = temperatureOf(value, stars, profile);
+                    TextView ball = ball(value, stars, tempBorderColor(temp), temp != TEMP_NEUTRAL ? 2 : 0);
+                    cell.addView(ball, new LinearLayout.LayoutParams(dp(38), dp(38)));
+                    TextView frequency = label(frequencies[value] + " veces", 10, MUTED, false);
+                    frequency.setGravity(Gravity.CENTER);
+                    LinearLayout.LayoutParams frequencyParams = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    frequencyParams.topMargin = dp(4);
+                    cell.addView(frequency, frequencyParams);
+                    row.addView(cell, new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                } else {
+                    row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+                }
             }
             LinearLayout.LayoutParams rowParams = matchWrap();
             if (start > 0) {
@@ -537,44 +888,217 @@ public final class MainActivity extends Activity {
             message("No hay sorteos disponibles para calcular frecuencias.");
             return;
         }
-        Counts counts = count(draws);
+        FrequencyProfile profile = buildProfile(draws);
         List<Integer> numbers;
         List<Integer> stars;
         if ("Aleatoria".equals(method)) {
             numbers = randomValues(50, 5);
             stars = randomValues(12, 2);
         } else if ("Mixta 80/20".equals(method)) {
-            numbers = mixedValues(counts.numbers, 50, 5, 1);
-            stars = mixedValues(counts.stars, 12, 2, 1);
+            numbers = pickSplit(profile.hotNumbers, profile.coldNumbers, 4, 1);
+            stars = pickSplit(profile.hotStars, profile.coldStars, 1, 1);
+        } else if ("Más frecuentes".equals(method)) {
+            numbers = pickFromPool(profile.hotNumbers, 5);
+            stars = pickFromPool(profile.hotStars, 2);
         } else {
-            boolean hot = "Más frecuentes".equals(method);
-            numbers = rankedValues(counts.numbers, 50, 5, hot);
-            stars = rankedValues(counts.stars, 12, 2, hot);
+            numbers = pickFromPool(profile.coldNumbers, 5);
+            stars = pickFromPool(profile.coldStars, 2);
         }
         generated = new Combination(numbers, stars);
+        generatedMethod = method;
         generatedLabel = method + " · " + periodMonths + " meses";
         renderPage();
     }
 
-    private List<Integer> mixedValues(int[] frequencies, int range, int amount, int coldCount) {
-        List<Integer> hot = rankedValues(frequencies, range, range, true);
-        List<Integer> cold = rankedValues(frequencies, range, range, false);
+    private List<Integer> pickFromPool(Set<Integer> pool, int amount) {
+        List<Integer> copy = new ArrayList<>(pool);
+        Collections.shuffle(copy);
+        List<Integer> chosen = new ArrayList<>(copy.subList(0, Math.min(amount, copy.size())));
+        Collections.sort(chosen);
+        return chosen;
+    }
+
+    private List<Integer> pickSplit(Set<Integer> hotPool, Set<Integer> coldPool,
+                                    int hotAmount, int coldAmount) {
+        List<Integer> hot = new ArrayList<>(hotPool);
+        List<Integer> cold = new ArrayList<>(coldPool);
         Collections.shuffle(hot);
         Collections.shuffle(cold);
         List<Integer> chosen = new ArrayList<>();
-        for (int i = 0; i < coldCount && i < cold.size(); i++) {
-            chosen.add(cold.get(i));
+        for (int i = 0; i < hotAmount && i < hot.size(); i++) {
+            chosen.add(hot.get(i));
         }
-        for (Integer value : hot) {
-            if (chosen.size() >= amount) {
-                break;
-            }
-            if (!chosen.contains(value)) {
-                chosen.add(value);
+        for (int i = 0; i < coldAmount && i < cold.size(); i++) {
+            int candidate = cold.get(i);
+            if (!chosen.contains(candidate)) {
+                chosen.add(candidate);
             }
         }
         Collections.sort(chosen);
         return chosen;
+    }
+
+    private FrequencyProfile buildProfile(List<Draw> draws) {
+        Counts counts = count(draws);
+        FrequencyProfile profile = new FrequencyProfile(counts.numbers, counts.stars);
+        profile.rankedNumbersDesc.addAll(rankedValues(counts.numbers, 50, 50, true));
+        profile.rankedStarsDesc.addAll(rankedValues(counts.stars, 12, 12, true));
+
+        int hotNumCount = Math.min(HOT_LIMIT_NUMBERS, profile.rankedNumbersDesc.size());
+        int coldNumStart = Math.max(hotNumCount, profile.rankedNumbersDesc.size() - COLD_LIMIT_NUMBERS);
+        profile.hotNumbers.addAll(profile.rankedNumbersDesc.subList(0, hotNumCount));
+        profile.coldNumbers.addAll(profile.rankedNumbersDesc.subList(coldNumStart, profile.rankedNumbersDesc.size()));
+
+        int hotStarCount = Math.min(HOT_LIMIT_STARS, profile.rankedStarsDesc.size());
+        int coldStarStart = Math.max(hotStarCount, profile.rankedStarsDesc.size() - COLD_LIMIT_STARS);
+        profile.hotStars.addAll(profile.rankedStarsDesc.subList(0, hotStarCount));
+        profile.coldStars.addAll(profile.rankedStarsDesc.subList(coldStarStart, profile.rankedStarsDesc.size()));
+        return profile;
+    }
+
+    private int temperatureOf(int value, boolean star, FrequencyProfile profile) {
+        if (star) {
+            if (profile.hotStars.contains(value)) {
+                return TEMP_HOT;
+            }
+            if (profile.coldStars.contains(value)) {
+                return TEMP_COLD;
+            }
+            return TEMP_NEUTRAL;
+        }
+        if (profile.hotNumbers.contains(value)) {
+            return TEMP_HOT;
+        }
+        if (profile.coldNumbers.contains(value)) {
+            return TEMP_COLD;
+        }
+        return TEMP_NEUTRAL;
+    }
+
+    private String buildTemperatureSummary(Combination combo, FrequencyProfile profile) {
+        int hot = 0;
+        int cold = 0;
+        int neutral = 0;
+        for (Integer n : combo.numbers) {
+            int temp = temperatureOf(n, false, profile);
+            if (temp == TEMP_HOT) hot++;
+            else if (temp == TEMP_COLD) cold++;
+            else neutral++;
+        }
+        for (Integer s : combo.stars) {
+            int temp = temperatureOf(s, true, profile);
+            if (temp == TEMP_HOT) hot++;
+            else if (temp == TEMP_COLD) cold++;
+            else neutral++;
+        }
+        return "Resumen (" + periodMonths + "m): " + hot + " calientes · " + neutral + " medios · " + cold + " fríos";
+    }
+
+    private void addTemperatureLegend(LinearLayout parent) {
+        LinearLayout legend = new LinearLayout(this);
+        legend.setOrientation(LinearLayout.HORIZONTAL);
+        legend.setGravity(Gravity.CENTER_VERTICAL);
+        legend.addView(legendPill("CALIENTE", HOT_COLOR, HOT_BG));
+        legend.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+        legend.addView(legendPill("MEDIO", MUTED, PANEL));
+        legend.addView(new View(this), new LinearLayout.LayoutParams(dp(8), 1));
+        legend.addView(legendPill("FRÍO", COLD_COLOR, COLD_BG));
+        parent.addView(legend, matchWrap());
+    }
+
+    private TextView legendPill(String text, int color, int bgColor) {
+        TextView pill = label(text, 10, color, true);
+        pill.setPadding(dp(8), dp(3), dp(8), dp(3));
+        pill.setBackground(rounded(bgColor, 8, color));
+        return pill;
+    }
+
+    private void addTemperatureBalls(LinearLayout parent, List<Integer> values, boolean stars,
+                                     FrequencyProfile profile) {
+        addTemperatureBalls(parent, values, stars, profile, Collections.<Integer>emptySet());
+    }
+
+    private void addTemperatureBalls(LinearLayout parent, List<Integer> values, boolean stars,
+                                     FrequencyProfile profile, Set<Integer> matchedValues) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        for (int i = 0; i < values.size(); i++) {
+            int value = values.get(i);
+            int temp = temperatureOf(value, stars, profile);
+            int count = stars ? profile.starCounts[value] : profile.numberCounts[value];
+            boolean matched = matchedValues.contains(value);
+
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            cell.setPadding(dp(4), dp(8), dp(4), dp(8));
+            int cardBg = temp == TEMP_HOT ? HOT_BG : (temp == TEMP_COLD ? COLD_BG : PANEL);
+            int cardStroke = matched ? MATCH_COLOR : (temp == TEMP_NEUTRAL ? BORDER : tempBorderColor(temp));
+            cell.setBackground(rounded(cardBg, 12, cardStroke));
+
+            TextView ballView = ball(value, stars, matched ? MATCH_COLOR : tempBorderColor(temp),
+                    (matched || temp != TEMP_NEUTRAL) ? 2 : 0);
+            cell.addView(ballView, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+            String tagText = temp == TEMP_HOT ? "CALIENTE" : (temp == TEMP_COLD ? "FRÍO" : "MEDIO");
+            int tagColor = temp == TEMP_HOT ? HOT_COLOR : (temp == TEMP_COLD ? COLD_COLOR : MUTED);
+            TextView tag = label(tagText, 9, tagColor, true);
+            tag.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams tagParams = matchWrap();
+            tagParams.topMargin = dp(5);
+            cell.addView(tag, tagParams);
+
+            TextView freq = label(count + "x", 10, WHITE, false);
+            freq.setGravity(Gravity.CENTER);
+            cell.addView(freq, matchWrap());
+
+            LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            if (i > 0) {
+                cellParams.leftMargin = dp(6);
+            }
+            row.addView(cell, cellParams);
+        }
+        parent.addView(row, matchWrap());
+    }
+
+    private int tempBorderColor(int temp) {
+        if (temp == TEMP_HOT) {
+            return HOT_COLOR;
+        }
+        if (temp == TEMP_COLD) {
+            return COLD_COLOR;
+        }
+        return 0;
+    }
+
+    private int countHits(List<Integer> values, Set<Integer> reference) {
+        int hits = 0;
+        for (Integer value : values) {
+            if (reference.contains(value)) {
+                hits++;
+            }
+        }
+        return hits;
+    }
+
+    private void copyCombination(Combination combo) {
+        StringBuilder text = new StringBuilder("EuroMillón -> Números: ");
+        for (int i = 0; i < combo.numbers.size(); i++) {
+            if (i > 0) text.append(" ");
+            text.append(String.format(Locale.ROOT, "%02d", combo.numbers.get(i)));
+        }
+        text.append(" | Estrellas: ");
+        for (int i = 0; i < combo.stars.size(); i++) {
+            if (i > 0) text.append(" ");
+            text.append(String.format(Locale.ROOT, "%02d", combo.stars.get(i)));
+        }
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("EuroMillón", text.toString()));
+            message("Combinación copiada al portapapeles");
+        }
     }
 
     private List<Integer> rankedValues(final int[] frequencies, int range, int amount,
@@ -592,9 +1116,7 @@ public final class MainActivity extends Activity {
                 return byFrequency != 0 ? byFrequency : Integer.compare(left, right);
             }
         });
-        List<Integer> chosen = new ArrayList<>(values.subList(0, Math.min(amount, values.size())));
-        Collections.sort(chosen);
-        return chosen;
+        return new ArrayList<>(values.subList(0, Math.min(amount, values.size())));
     }
 
     private List<Integer> randomValues(int range, int amount) {
@@ -609,7 +1131,16 @@ public final class MainActivity extends Activity {
     }
 
     private List<Draw> activeDraws() {
-        return periodMonths == 3 ? draws3m : draws6m;
+        List<Draw> base = periodMonths == 3 ? baseDraws3m : baseDraws6m;
+        List<Draw> merged = new ArrayList<>(base);
+        merged.addAll(customDraws);
+        Collections.sort(merged, new Comparator<Draw>() {
+            @Override
+            public int compare(Draw left, Draw right) {
+                return right.date.compareTo(left.date);
+            }
+        });
+        return merged;
     }
 
     private Counts count(List<Draw> draws) {
@@ -625,7 +1156,7 @@ public final class MainActivity extends Activity {
         return counts;
     }
 
-    private List<Draw> readDraws(String assetName) {
+    private List<Draw> readDraws(String assetName, boolean custom) {
         try {
             InputStream input = getAssets().open(assetName);
             BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
@@ -641,11 +1172,44 @@ public final class MainActivity extends Activity {
                 JSONObject item = array.getJSONObject(i);
                 draws.add(new Draw(item.getString("fecha"),
                         readNumberArray(item.getJSONArray("numeros")),
-                        readNumberArray(item.getJSONArray("estrellas"))));
+                        readNumberArray(item.getJSONArray("estrellas")), custom));
             }
             return draws;
         } catch (IOException | JSONException exception) {
             throw new IllegalStateException("No se pudo leer el historial " + assetName, exception);
+        }
+    }
+
+    private void readCustomDraws() {
+        String json = preferences.getString(CUSTOM_DRAWS, "[]");
+        try {
+            JSONArray array = new JSONArray(json);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject item = array.getJSONObject(i);
+                customDraws.add(new Draw(item.getString("fecha"),
+                        readNumberArray(item.getJSONArray("numeros")),
+                        readNumberArray(item.getJSONArray("estrellas")), true));
+            }
+        } catch (JSONException exception) {
+            throw new IllegalStateException("No se pudieron cargar los sorteos manuales.", exception);
+        }
+    }
+
+    private void persistCustomDraws() {
+        JSONArray array = new JSONArray();
+        for (Draw draw : customDraws) {
+            JSONObject item = new JSONObject();
+            try {
+                item.put("fecha", draw.date);
+                item.put("numeros", new JSONArray(draw.numbers));
+                item.put("estrellas", new JSONArray(draw.stars));
+                array.put(item);
+            } catch (JSONException exception) {
+                throw new IllegalStateException("No se pudo guardar el sorteo.", exception);
+            }
+        }
+        if (!preferences.edit().putString(CUSTOM_DRAWS, array.toString()).commit()) {
+            throw new IllegalStateException("No se pudieron guardar los sorteos en el dispositivo.");
         }
     }
 
@@ -687,6 +1251,16 @@ public final class MainActivity extends Activity {
         }
         if (!preferences.edit().putString(SAVED_COMBINATIONS, array.toString()).commit()) {
             throw new IllegalStateException("No se pudieron guardar las combinaciones en el dispositivo.");
+        }
+    }
+
+    private boolean isPinEnabled() {
+        return preferences.getBoolean(PIN_ENABLED, true);
+    }
+
+    private void setPinEnabled(boolean enabled) {
+        if (!preferences.edit().putBoolean(PIN_ENABLED, enabled).commit()) {
+            throw new IllegalStateException("No se pudo actualizar la configuración del PIN.");
         }
     }
 
@@ -741,7 +1315,7 @@ public final class MainActivity extends Activity {
         field.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
         field.setPadding(dp(14), dp(8), dp(14), dp(8));
-        field.setBackground(rounded(PANEL, 12, 0));
+        field.setBackground(rounded(PANEL, 12, BORDER));
         return field;
     }
 
@@ -766,7 +1340,7 @@ public final class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(14), dp(14), dp(14), dp(14));
-        card.setBackground(rounded(PANEL, 16, 0));
+        card.setBackground(rounded(PANEL, 16, BORDER));
         LinearLayout.LayoutParams params = matchWrap();
         params.topMargin = dp(10);
         parent.addView(card, params);
@@ -777,21 +1351,23 @@ public final class MainActivity extends Activity {
         parent.addView(label(title, 17, WHITE, true));
     }
 
-    private void addBalls(LinearLayout parent, List<Integer> values, boolean stars) {
+    private void addBalls(LinearLayout parent, List<Integer> values, boolean stars, FrequencyProfile profile) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         for (Integer value : values) {
-            row.addView(ball(value, stars), new LinearLayout.LayoutParams(dp(36), dp(36)));
+            int strokeColor = profile != null ? tempBorderColor(temperatureOf(value, stars, profile)) : 0;
+            row.addView(ball(value, stars, strokeColor, strokeColor != 0 ? 2 : 0),
+                    new LinearLayout.LayoutParams(dp(36), dp(36)));
             row.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
         }
         parent.addView(row, matchWrap());
     }
 
-    private TextView ball(int value, boolean star) {
-        TextView view = label(String.format(java.util.Locale.ROOT, "%02d", value), 13,
+    private TextView ball(int value, boolean star, int strokeColor, int strokeWidthDp) {
+        TextView view = label(String.format(Locale.ROOT, "%02d", value), 13,
                 star ? NAVY : WHITE, true);
         view.setGravity(Gravity.CENTER);
-        view.setBackground(rounded(star ? GOLD : BLUE, 100, 0));
+        view.setBackground(rounded(star ? GOLD : BLUE, 100, strokeColor, strokeWidthDp));
         return view;
     }
 
@@ -821,11 +1397,15 @@ public final class MainActivity extends Activity {
     }
 
     private GradientDrawable rounded(int color, int radiusDp, int strokeColor) {
+        return rounded(color, radiusDp, strokeColor, 1);
+    }
+
+    private GradientDrawable rounded(int color, int radiusDp, int strokeColor, int strokeWidthDp) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
         drawable.setCornerRadius(dp(radiusDp));
-        if (strokeColor != 0) {
-            drawable.setStroke(dp(1), strokeColor);
+        if (strokeColor != 0 && strokeWidthDp > 0) {
+            drawable.setStroke(dp(strokeWidthDp), strokeColor);
         }
         return drawable;
     }
@@ -851,17 +1431,35 @@ public final class MainActivity extends Activity {
         final String date;
         final List<Integer> numbers;
         final List<Integer> stars;
+        final boolean custom;
 
-        Draw(String date, List<Integer> numbers, List<Integer> stars) {
+        Draw(String date, List<Integer> numbers, List<Integer> stars, boolean custom) {
             this.date = date;
             this.numbers = numbers;
             this.stars = stars;
+            this.custom = custom;
         }
     }
 
     private static final class Counts {
         final int[] numbers = new int[51];
         final int[] stars = new int[13];
+    }
+
+    private static final class FrequencyProfile {
+        final int[] numberCounts;
+        final int[] starCounts;
+        final List<Integer> rankedNumbersDesc = new ArrayList<>();
+        final List<Integer> rankedStarsDesc = new ArrayList<>();
+        final Set<Integer> hotNumbers = new HashSet<>();
+        final Set<Integer> coldNumbers = new HashSet<>();
+        final Set<Integer> hotStars = new HashSet<>();
+        final Set<Integer> coldStars = new HashSet<>();
+
+        FrequencyProfile(int[] numberCounts, int[] starCounts) {
+            this.numberCounts = numberCounts;
+            this.starCounts = starCounts;
+        }
     }
 
     private static final class Combination {
