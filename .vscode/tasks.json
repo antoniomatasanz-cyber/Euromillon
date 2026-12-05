@@ -1,0 +1,33 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "APK: compilar debug",
+      "type": "shell",
+      "command": "${workspaceFolder}\\EuroSimple-jadx\\gradlew.bat",
+      "args": [
+        ":app:assembleDebug"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}\\EuroSimple-jadx"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Gradle: limpiar",
+      "type": "shell",
+      "command": "${workspaceFolder}\\EuroSimple-jadx\\gradlew.bat",
+      "args": [
+        "clean"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}\\EuroSimple-jadx"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "files.exclude": {
+    "**/.git": true,
+    "EuroSimple-apktool": true,
+    "EuroSimple-apktool-rebuilt.apk": true,
+    "EuroSimple-jadx/app/build": true,
+    "EuroSimple-jadx/app/src/main/DebugProbesKt.bin": true,
+    "EuroSimple-jadx/app/src/main/META-INF": true,
+    "EuroSimple-jadx/app/src/main/java": true,
+    "EuroSimple-jadx/app/src/main/kotlin": true,
+    "EuroSimple-jadx/app/src/main/lib": true,
+    "EuroSimple-jadx/app/src/main/original": true,
+    "EuroSimple-jadx/app/src/main/res": true,
+    "EuroSimple-jadx/app/src/main/unknown": true,
+    "EuroSimple-jadx/build": true
+  },
+  "java.configuration.updateBuildConfiguration": "automatic"
+}
