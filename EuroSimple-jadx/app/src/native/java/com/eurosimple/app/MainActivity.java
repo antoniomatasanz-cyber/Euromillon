@@ -36,19 +36,26 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -61,6 +68,14 @@ public final class MainActivity extends Activity {
     private static final String PIN_ENABLED = "pin_enabled";
     private static final String SAVED_COMBINATIONS = "saved_combinations";
     private static final String CUSTOM_DRAWS = "custom_draws";
+    private static final String SYNCED_DRAWS = "synced_draws";
+    private static final String LAST_SYNC_SOURCE = "last_sync_source";
+    private static final String LAST_SYNC_AT = "last_sync_at";
+
+    private static final String OFFICIAL_API_URL =
+            "https://apim.prd.natlot.be/api/v4/draw-games/draws?game-names=Euro%20Millions&previous-draws=60";
+    private static final String FALLBACK_CSV_URL =
+            "https://docs.google.com/spreadsheets/d/e/2PACX-1vRy91wfK2JteoMi1ZOhGm0D1RKJfDTbEOj6rfnrB6-X7n2Q1nfFwBZBpcivHRdg3pSwxSQgLA3KpW7v/pub?output=csv";
 
     private static final int HOT_LIMIT_NUMBERS = 12;
     private static final int COLD_LIMIT_NUMBERS = 12;
@@ -94,6 +109,7 @@ public final class MainActivity extends Activity {
     private SharedPreferences preferences;
     private List<Draw> baseDraws3m;
     private List<Draw> baseDraws6m;
+    private final List<Draw> syncedDraws = new ArrayList<>();
     private final List<Draw> customDraws = new ArrayList<>();
     private final List<SavedCombination> saved = new ArrayList<>();
     private FrameLayout content;
@@ -104,6 +120,9 @@ public final class MainActivity extends Activity {
     private final List<Combination> generatedBets = new ArrayList<>();
     private String generatedMethod = "";
     private String generatedLabel = "";
+    private boolean pendingScrollToResults;
+    private boolean syncing;
+    private boolean startupSyncTriggered;
     private boolean authenticated;
     private boolean showingPin;
     private boolean requireUnlockOnResume;
@@ -117,6 +136,7 @@ public final class MainActivity extends Activity {
         preferences = getSharedPreferences(PREFS, MODE_PRIVATE);
         baseDraws3m = readDraws("historico_3m.json", false);
         baseDraws6m = readDraws("historico_6m.json", false);
+        readSyncedDraws();
         readCustomDraws();
         readSavedCombinations();
         showPresentation();
@@ -398,6 +418,10 @@ public final class MainActivity extends Activity {
         authenticated = true;
         requireUnlockOnResume = false;
         renderMain();
+        if (!startupSyncTriggered) {
+            startupSyncTriggered = true;
+            syncDraws(true);
+        }
     }
 
     private void renderMain() {
@@ -454,7 +478,21 @@ public final class MainActivity extends Activity {
         navigation.removeAllViews();
         switch (page) {
             case PAGE_GENERATE:
-                content.addView(scrollView(buildGeneratePage()));
+                LinearLayout generateLayout = buildGeneratePage();
+                final ScrollView generateScroll = scrollView(generateLayout);
+                content.addView(generateScroll);
+                if (pendingScrollToResults) {
+                    pendingScrollToResults = false;
+                    final View resultsCard = generateLayout.findViewWithTag("generated_results");
+                    if (resultsCard != null) {
+                        generateScroll.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                generateScroll.smoothScrollTo(0, Math.max(0, resultsCard.getTop() - dp(8)));
+                            }
+                        });
+                    }
+                }
                 break;
             case PAGE_HISTORY:
                 content.addView(scrollView(buildHistoryPage()));
@@ -488,48 +526,39 @@ public final class MainActivity extends Activity {
 
     private LinearLayout buildGeneratePage() {
         LinearLayout pageLayout = pageLayout();
-        pageLayout.addView(label("Genera una combinación", 23, WHITE, true));
-        pageLayout.addView(label("Elige el periodo y el criterio; cada bola se marcará como caliente, media o fría.", 14, MUTED, false));
-        addGap(pageLayout, 16);
-        addPeriodPicker(pageLayout);
+        pageLayout.addView(label("Genera una combinación", 22, WHITE, true));
+        pageLayout.addView(label("Elige el periodo, número de apuestas y pulsa un criterio para generar.", 13, MUTED, false));
         addGap(pageLayout, 14);
+        addPeriodPicker(pageLayout);
+        addGap(pageLayout, 12);
         addSectionTitle(pageLayout, "Apuestas a generar (1–5)");
         addGap(pageLayout, 8);
         addBetCountPicker(pageLayout);
-        addGap(pageLayout, 18);
+        addGap(pageLayout, 16);
         addSectionTitle(pageLayout, "Criterio de generación");
-        addAction(pageLayout, "Más frecuentes", "Elige entre los " + HOT_LIMIT_NUMBERS + " números y " + HOT_LIMIT_STARS + " estrellas más calientes.", new Runnable() {
-            @Override public void run() { generate("Más frecuentes"); }
-        });
-        addAction(pageLayout, "Menos frecuentes", "Elige entre los " + COLD_LIMIT_NUMBERS + " números y " + COLD_LIMIT_STARS + " estrellas más fríos.", new Runnable() {
-            @Override public void run() { generate("Menos frecuentes"); }
-        });
-        addAction(pageLayout, "Mixta 80/20", "4 números calientes + 1 frío, y 1 estrella caliente + 1 fría.", new Runnable() {
-            @Override public void run() { generate("Mixta 80/20"); }
-        });
-        addAction(pageLayout, "Aleatoria", "Elige números al azar y señala cuáles son calientes o fríos.", new Runnable() {
-            @Override public void run() { generate("Aleatoria"); }
-        });
+        addGap(pageLayout, 8);
+        addCriteriaGrid(pageLayout);
 
         if (!generatedBets.isEmpty()) {
             FrequencyProfile profile = buildProfile(activeDraws());
-            addGap(pageLayout, 18);
+            addGap(pageLayout, 16);
             LinearLayout card = section(pageLayout);
-            card.setBackground(rounded(PANEL_ALT, 16, BORDER));
+            card.setTag("generated_results");
+            card.setBackground(rounded(PANEL_ALT, 16, GOLD));
             String heading = generatedBets.size() == 1
                     ? "Tu combinación · " + generatedLabel
                     : "Tus " + generatedBets.size() + " apuestas · " + generatedLabel;
-            card.addView(label(heading, 17, WHITE, true));
-            addGap(card, 10);
+            card.addView(label(heading, 16, WHITE, true));
+            addGap(card, 8);
             addTemperatureLegend(card);
 
             for (int i = 0; i < generatedBets.size(); i++) {
                 final int betIndex = i;
                 final Combination bet = generatedBets.get(i);
-                addGap(card, 14);
+                addGap(card, 12);
                 LinearLayout betCard = new LinearLayout(this);
                 betCard.setOrientation(LinearLayout.VERTICAL);
-                betCard.setPadding(dp(10), dp(10), dp(10), dp(10));
+                betCard.setPadding(dp(8), dp(10), dp(8), dp(10));
                 betCard.setBackground(rounded(NAVY, 12, BORDER));
 
                 if (generatedBets.size() > 1) {
@@ -537,8 +566,10 @@ public final class MainActivity extends Activity {
                     betHeader.setGravity(Gravity.CENTER_VERTICAL);
                     betHeader.addView(label("Apuesta " + (betIndex + 1), 14, GOLD, true),
                             new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-                    TextView saveOne = label("Guardar", 12, WHITE, true);
-                    saveOne.setPadding(dp(8), dp(4), dp(8), dp(4));
+                    TextView saveOne = actionButton("Guardar", false, null);
+                    saveOne.setTextSize(12);
+                    saveOne.setMinHeight(dp(34));
+                    saveOne.setPadding(dp(12), dp(5), dp(12), dp(5));
                     saveOne.setOnClickListener(new View.OnClickListener() {
                         @Override
                         public void onClick(View view) {
@@ -551,10 +582,10 @@ public final class MainActivity extends Activity {
                     });
                     betHeader.addView(saveOne);
                     betCard.addView(betHeader, matchWrap());
-                    addGap(betCard, 4);
+                    addGap(betCard, 6);
                 }
                 betCard.addView(label(buildTemperatureSummary(bet, profile), 12, MUTED, false));
-                addGap(betCard, 10);
+                addGap(betCard, 8);
                 betCard.addView(label("Números", 12, MUTED, true));
                 addGap(betCard, 6);
                 addTemperatureBalls(betCard, bet.numbers, false, profile);
@@ -566,19 +597,22 @@ public final class MainActivity extends Activity {
             }
 
             addGap(card, 14);
-            LinearLayout buttonRow = new LinearLayout(this);
-            buttonRow.setOrientation(LinearLayout.HORIZONTAL);
-            TextView save = actionButton(generatedBets.size() == 1 ? "Guardar" : "Guardar todas", true, null);
+            TextView save = actionButton(
+                    generatedBets.size() == 1 ? "Guardar combinación" : "Guardar todas (" + generatedBets.size() + ")",
+                    true, null);
+            card.addView(save, matchWrap());
+            addGap(card, 8);
+
+            LinearLayout secondaryRow = new LinearLayout(this);
+            secondaryRow.setOrientation(LinearLayout.HORIZONTAL);
             TextView regen = actionButton(generatedBets.size() == 1 ? "Generar otra" : "Generar otras", false, null);
             TextView copy = actionButton(generatedBets.size() == 1 ? "Copiar" : "Copiar todas", false, null);
-            buttonRow.addView(save, new LinearLayout.LayoutParams(0, dp(42), 1.15f));
-            LinearLayout.LayoutParams regenParams = new LinearLayout.LayoutParams(0, dp(42), 1.15f);
-            regenParams.leftMargin = dp(8);
-            buttonRow.addView(regen, regenParams);
-            LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(0, dp(42), 1.0f);
+            secondaryRow.addView(regen, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
             copyParams.leftMargin = dp(8);
-            buttonRow.addView(copy, copyParams);
-            card.addView(buttonRow, matchWrap());
+            secondaryRow.addView(copy, copyParams);
+            card.addView(secondaryRow, matchWrap());
 
             save.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -625,14 +659,43 @@ public final class MainActivity extends Activity {
         addPeriodPicker(pageLayout);
         addGap(pageLayout, 10);
 
-        TextView addDrawButton = actionButton("+ Añadir sorteo manualmente", true, null);
-        pageLayout.addView(addDrawButton, matchWrap());
+        LinearLayout historyActions = new LinearLayout(this);
+        historyActions.setOrientation(LinearLayout.VERTICAL);
+        TextView syncButton = actionButton(
+                syncing ? "Sincronizando sorteos..." : "Sincronizar sorteos oficiales",
+                true, null);
+        syncButton.setEnabled(!syncing);
+        syncButton.setAlpha(syncing ? 0.7f : 1.0f);
+        syncButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                syncDraws(false);
+            }
+        });
+        historyActions.addView(syncButton, matchWrap());
+        addGap(historyActions, 8);
+
+        TextView addDrawButton = actionButton("+ Añadir sorteo manualmente", false, null);
+        historyActions.addView(addDrawButton, matchWrap());
         addDrawButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 showAddDrawDialog();
             }
         });
+        pageLayout.addView(historyActions, matchWrap());
+
+        String lastSource = preferences.getString(LAST_SYNC_SOURCE, "");
+        String lastSyncAt = preferences.getString(LAST_SYNC_AT, "");
+        if (!lastSource.isEmpty()) {
+            addGap(pageLayout, 8);
+            pageLayout.addView(label("Última sincronización: " + lastSource
+                    + (lastSyncAt.isEmpty() ? "" : " · " + lastSyncAt), 12, GOLD, false));
+        } else {
+            addGap(pageLayout, 8);
+            pageLayout.addView(label("Fuente oficial disponible: Loterie Nationale (con respaldo Lotoideas).",
+                    12, MUTED, false));
+        }
 
         addGap(pageLayout, 10);
         List<Draw> draws = activeDraws();
@@ -735,8 +798,9 @@ public final class MainActivity extends Activity {
             TextView copy = actionButton("Copiar", false, null);
             TextView delete = actionButton("Eliminar", false, null);
             delete.setBackground(rounded(DANGER_COLOR, 12, 0));
-            actions.addView(copy, new LinearLayout.LayoutParams(0, dp(40), 1));
-            LinearLayout.LayoutParams delParams = new LinearLayout.LayoutParams(0, dp(40), 1);
+            actions.addView(copy, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout.LayoutParams delParams = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
             delParams.leftMargin = dp(8);
             actions.addView(delete, delParams);
             card.addView(actions, matchWrap());
@@ -860,8 +924,9 @@ public final class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         TextView six = actionButton("6 meses", periodMonths == 6, null);
         TextView three = actionButton("3 meses", periodMonths == 3, null);
-        row.addView(six, new LinearLayout.LayoutParams(0, dp(42), 1));
-        LinearLayout.LayoutParams threeParams = new LinearLayout.LayoutParams(0, dp(42), 1);
+        row.addView(six, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams threeParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         threeParams.leftMargin = dp(8);
         row.addView(three, threeParams);
         six.setOnClickListener(new View.OnClickListener() {
@@ -879,7 +944,8 @@ public final class MainActivity extends Activity {
         for (int i = 1; i <= 5; i++) {
             final int count = i;
             TextView option = actionButton(String.valueOf(count), betCount == count, null);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(42), 1);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
             if (i > 1) {
                 params.leftMargin = dp(6);
             }
@@ -895,16 +961,65 @@ public final class MainActivity extends Activity {
         parent.addView(row, matchWrap());
     }
 
-    private void addAction(LinearLayout parent, String title, String subtitle, final Runnable action) {
-        LinearLayout card = section(parent);
+    private void addCriteriaGrid(LinearLayout parent) {
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.addView(buildCriterionCard("Más frecuentes",
+                "Top " + HOT_LIMIT_NUMBERS + " núm. y " + HOT_LIMIT_STARS + " est. calientes"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams topRightParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        topRightParams.leftMargin = dp(8);
+        topRow.addView(buildCriterionCard("Menos frecuentes",
+                "Top " + COLD_LIMIT_NUMBERS + " núm. y " + COLD_LIMIT_STARS + " est. frías"),
+                topRightParams);
+        parent.addView(topRow, matchWrap());
+
+        addGap(parent, 8);
+
+        LinearLayout bottomRow = new LinearLayout(this);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        bottomRow.addView(buildCriterionCard("Mixta 80/20",
+                "4 cal. + 1 fría y 1+1 est."),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams bottomRightParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        bottomRightParams.leftMargin = dp(8);
+        bottomRow.addView(buildCriterionCard("Aleatoria",
+                "Números al azar con su temp."),
+                bottomRightParams);
+        parent.addView(bottomRow, matchWrap());
+    }
+
+    private LinearLayout buildCriterionCard(final String method, String subtitle) {
+        boolean selected = method.equals(generatedMethod) && !generatedBets.isEmpty();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        card.setBackground(rounded(selected ? PANEL_ALT : PANEL, 14, selected ? GOLD : BORDER, selected ? 2 : 1));
         card.setClickable(true);
         card.setFocusable(true);
-        card.addView(label(title, 16, WHITE, true));
+
+        card.addView(label(method, 15, selected ? GOLD : WHITE, true));
         addGap(card, 4);
-        card.addView(label(subtitle, 13, MUTED, false));
+        TextView desc = label(subtitle, 12, MUTED, false);
+        desc.setMinLines(2);
+        card.addView(desc, matchWrap());
+        addGap(card, 10);
+
+        TextView badge = label("Generar", 12, selected ? NAVY : WHITE, true);
+        badge.setGravity(Gravity.CENTER);
+        badge.setPadding(dp(10), dp(6), dp(10), dp(6));
+        badge.setBackground(rounded(selected ? GOLD : BLUE, 10, 0));
+        card.addView(badge, matchWrap());
+
         card.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View view) { action.run(); }
+            @Override
+            public void onClick(View view) {
+                generate(method);
+            }
         });
+        return card;
     }
 
     private void addFrequencySection(LinearLayout parent, String title, final int[] frequencies,
@@ -972,6 +1087,7 @@ public final class MainActivity extends Activity {
         }
         generatedMethod = method;
         generatedLabel = method + " · " + periodMonths + " meses";
+        pendingScrollToResults = true;
         renderPage();
     }
 
@@ -1125,18 +1241,20 @@ public final class MainActivity extends Activity {
             LinearLayout cell = new LinearLayout(this);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
-            cell.setPadding(dp(4), dp(8), dp(4), dp(8));
+            cell.setPadding(dp(2), dp(8), dp(2), dp(8));
             int cardBg = temp == TEMP_HOT ? HOT_BG : (temp == TEMP_COLD ? COLD_BG : PANEL);
             int cardStroke = matched ? MATCH_COLOR : (temp == TEMP_NEUTRAL ? BORDER : tempBorderColor(temp));
             cell.setBackground(rounded(cardBg, 12, cardStroke));
 
+            int ballSize = stars ? dp(36) : dp(34);
             TextView ballView = ball(value, stars, matched ? MATCH_COLOR : tempBorderColor(temp),
                     (matched || temp != TEMP_NEUTRAL) ? 2 : 0);
-            cell.addView(ballView, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            cell.addView(ballView, new LinearLayout.LayoutParams(ballSize, ballSize));
 
-            String tagText = temp == TEMP_HOT ? "CALIENTE" : (temp == TEMP_COLD ? "FRÍO" : "MEDIO");
+            String tagText = temp == TEMP_HOT ? "Caliente" : (temp == TEMP_COLD ? "Frío" : "Medio");
             int tagColor = temp == TEMP_HOT ? HOT_COLOR : (temp == TEMP_COLD ? COLD_COLOR : MUTED);
             TextView tag = label(tagText, 9, tagColor, true);
+            tag.setSingleLine(true);
             tag.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams tagParams = matchWrap();
             tagParams.topMargin = dp(5);
@@ -1149,7 +1267,7 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
             if (i > 0) {
-                cellParams.leftMargin = dp(6);
+                cellParams.leftMargin = dp(4);
             }
             row.addView(cell, cellParams);
         }
@@ -1242,16 +1360,59 @@ public final class MainActivity extends Activity {
     }
 
     private List<Draw> activeDraws() {
+        Map<String, Draw> byDate = new HashMap<>();
         List<Draw> base = periodMonths == 3 ? baseDraws3m : baseDraws6m;
-        List<Draw> merged = new ArrayList<>(base);
-        merged.addAll(customDraws);
+        for (Draw draw : base) {
+            byDate.put(draw.date, draw);
+        }
+        if (periodMonths == 6) {
+            for (Draw draw : baseDraws3m) {
+                if (!byDate.containsKey(draw.date)) {
+                    byDate.put(draw.date, draw);
+                }
+            }
+        }
+        for (Draw draw : syncedDraws) {
+            byDate.put(draw.date, draw);
+        }
+        for (Draw draw : customDraws) {
+            byDate.put(draw.date, draw);
+        }
+        List<Draw> merged = new ArrayList<>(byDate.values());
         Collections.sort(merged, new Comparator<Draw>() {
             @Override
             public int compare(Draw left, Draw right) {
                 return right.date.compareTo(left.date);
             }
         });
-        return merged;
+        if (merged.isEmpty()) {
+            return merged;
+        }
+        String cutoff = subtractMonths(merged.get(0).date, periodMonths);
+        List<Draw> filtered = new ArrayList<>();
+        for (Draw draw : merged) {
+            if (cutoff == null || draw.date.compareTo(cutoff) >= 0) {
+                filtered.add(draw);
+            }
+        }
+        return filtered;
+    }
+
+    private String subtractMonths(String isoDate, int months) {
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
+        fmt.setLenient(false);
+        try {
+            Date parsed = fmt.parse(isoDate);
+            if (parsed == null) {
+                return null;
+            }
+            Calendar cal = Calendar.getInstance(Locale.ROOT);
+            cal.setTime(parsed);
+            cal.add(Calendar.MONTH, -months);
+            return fmt.format(cal.getTime());
+        } catch (ParseException ignored) {
+            return null;
+        }
     }
 
     private Counts count(List<Draw> draws) {
@@ -1291,24 +1452,43 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void readSyncedDraws() {
+        readDrawsFromPrefs(SYNCED_DRAWS, false, syncedDraws,
+                "No se pudieron cargar los sorteos sincronizados.");
+    }
+
+    private void persistSyncedDraws() {
+        persistDrawsToPrefs(SYNCED_DRAWS, syncedDraws);
+    }
+
     private void readCustomDraws() {
-        String json = preferences.getString(CUSTOM_DRAWS, "[]");
+        readDrawsFromPrefs(CUSTOM_DRAWS, true, customDraws,
+                "No se pudieron cargar los sorteos manuales.");
+    }
+
+    private void persistCustomDraws() {
+        persistDrawsToPrefs(CUSTOM_DRAWS, customDraws);
+    }
+
+    private void readDrawsFromPrefs(String key, boolean custom, List<Draw> target, String errorMessage) {
+        target.clear();
+        String json = preferences.getString(key, "[]");
         try {
             JSONArray array = new JSONArray(json);
             for (int i = 0; i < array.length(); i++) {
                 JSONObject item = array.getJSONObject(i);
-                customDraws.add(new Draw(item.getString("fecha"),
+                target.add(new Draw(item.getString("fecha"),
                         readNumberArray(item.getJSONArray("numeros")),
-                        readNumberArray(item.getJSONArray("estrellas")), true));
+                        readNumberArray(item.getJSONArray("estrellas")), custom));
             }
         } catch (JSONException exception) {
-            throw new IllegalStateException("No se pudieron cargar los sorteos manuales.", exception);
+            throw new IllegalStateException(errorMessage, exception);
         }
     }
 
-    private void persistCustomDraws() {
+    private void persistDrawsToPrefs(String key, List<Draw> source) {
         JSONArray array = new JSONArray();
-        for (Draw draw : customDraws) {
+        for (Draw draw : source) {
             JSONObject item = new JSONObject();
             try {
                 item.put("fecha", draw.date);
@@ -1319,8 +1499,220 @@ public final class MainActivity extends Activity {
                 throw new IllegalStateException("No se pudo guardar el sorteo.", exception);
             }
         }
-        if (!preferences.edit().putString(CUSTOM_DRAWS, array.toString()).commit()) {
+        if (!preferences.edit().putString(key, array.toString()).commit()) {
             throw new IllegalStateException("No se pudieron guardar los sorteos en el dispositivo.");
+        }
+    }
+
+    private void syncDraws(final boolean silent) {
+        if (syncing) {
+            return;
+        }
+        syncing = true;
+        if (!silent && page == PAGE_HISTORY) {
+            renderPage();
+        }
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                List<Draw> fetched = null;
+                String sourceName = null;
+                try {
+                    fetched = fetchFromOfficialApi();
+                    if (!fetched.isEmpty()) {
+                        sourceName = "Loterie Nationale (oficial)";
+                    }
+                } catch (Exception ignored) {
+                    fetched = null;
+                }
+                if (fetched == null || fetched.isEmpty()) {
+                    try {
+                        fetched = fetchFromFallbackCsv();
+                        if (!fetched.isEmpty()) {
+                            sourceName = "Lotoideas (respaldo)";
+                        }
+                    } catch (Exception ignored) {
+                        fetched = null;
+                    }
+                }
+                final List<Draw> resultDraws = fetched;
+                final String finalSource = sourceName;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        syncing = false;
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        if (resultDraws != null && !resultDraws.isEmpty()) {
+                            syncedDraws.clear();
+                            syncedDraws.addAll(resultDraws);
+                            persistSyncedDraws();
+                            String now = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date());
+                            preferences.edit()
+                                    .putString(LAST_SYNC_SOURCE, finalSource)
+                                    .putString(LAST_SYNC_AT, now)
+                                    .apply();
+                            if (!silent) {
+                                message("Sincronizados " + resultDraws.size() + " sorteos (" + finalSource + ")");
+                            }
+                            if (!showingPin) {
+                                renderPage();
+                            }
+                        } else {
+                            if (!silent) {
+                                message("No se pudo sincronizar. Revisa tu conexión a internet.");
+                            }
+                            if (!showingPin && page == PAGE_HISTORY) {
+                                renderPage();
+                            }
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private List<Draw> fetchFromOfficialApi() throws IOException, JSONException {
+        String body = httpGet(OFFICIAL_API_URL, "application/json");
+        JSONObject root = new JSONObject(body);
+        JSONArray array = root.optJSONArray("draws");
+        List<Draw> result = new ArrayList<>();
+        if (array == null) {
+            return result;
+        }
+        SimpleDateFormat dateFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
+        dateFmt.setTimeZone(TimeZone.getTimeZone("Europe/Brussels"));
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item == null || !item.has("drawTime")) {
+                continue;
+            }
+            JSONObject results = item.optJSONObject("results");
+            if (results == null) {
+                continue;
+            }
+            JSONArray primary = results.optJSONArray("primary");
+            JSONArray secondary = results.optJSONArray("secondary");
+            if (primary == null || secondary == null) {
+                continue;
+            }
+            String date = dateFmt.format(new Date(item.getLong("drawTime")));
+            List<Integer> nums = parseJsonIntList(primary, 5, 1, 50);
+            List<Integer> stars = parseJsonIntList(secondary, 2, 1, 12);
+            if (nums != null && stars != null) {
+                result.add(new Draw(date, nums, stars, false));
+            }
+        }
+        Collections.sort(result, new Comparator<Draw>() {
+            @Override
+            public int compare(Draw left, Draw right) {
+                return right.date.compareTo(left.date);
+            }
+        });
+        return result;
+    }
+
+    private List<Draw> fetchFromFallbackCsv() throws IOException {
+        String body = httpGet(FALLBACK_CSV_URL, "text/csv,text/plain,*/*");
+        String[] lines = body.split("\\r?\\n");
+        List<Draw> result = new ArrayList<>();
+        for (String line : lines) {
+            if (result.size() >= 65) {
+                break;
+            }
+            String[] cols = line.split(",");
+            if (cols.length < 9) {
+                continue;
+            }
+            String[] dmy = cols[0].trim().split("/");
+            if (dmy.length != 3) {
+                continue;
+            }
+            try {
+                int day = Integer.parseInt(dmy[0].trim());
+                int month = Integer.parseInt(dmy[1].trim());
+                int year = Integer.parseInt(dmy[2].trim());
+                if (year < 2004 || month < 1 || month > 12 || day < 1 || day > 31) {
+                    continue;
+                }
+                String isoDate = String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, day);
+                List<Integer> nums = parseDistinctRange(cols, 1, 5, 1, 50);
+                List<Integer> stars = parseDistinctRange(cols, 7, 2, 1, 12);
+                if (nums != null && stars != null) {
+                    result.add(new Draw(isoDate, nums, stars, false));
+                }
+            } catch (NumberFormatException ignored) {
+                // Skip header or malformed lines.
+            }
+        }
+        return result;
+    }
+
+    private List<Integer> parseJsonIntList(JSONArray source, int expectedCount, int min, int max) {
+        if (source.length() != expectedCount) {
+            return null;
+        }
+        List<Integer> values = new ArrayList<>();
+        Set<Integer> seen = new HashSet<>();
+        for (int i = 0; i < source.length(); i++) {
+            try {
+                int val = Integer.parseInt(source.getString(i).trim());
+                if (val < min || val > max || !seen.add(val)) {
+                    return null;
+                }
+                values.add(val);
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        Collections.sort(values);
+        return values;
+    }
+
+    private List<Integer> parseDistinctRange(String[] cols, int start, int count, int min, int max) {
+        List<Integer> values = new ArrayList<>();
+        Set<Integer> seen = new HashSet<>();
+        for (int i = 0; i < count; i++) {
+            int val = Integer.parseInt(cols[start + i].trim());
+            if (val < min || val > max || !seen.add(val)) {
+                return null;
+            }
+            values.add(val);
+        }
+        Collections.sort(values);
+        return values;
+    }
+
+    private String httpGet(String rawUrl, String accept) throws IOException {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(rawUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(12000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "EuroMillon-Android/" + APP_VERSION);
+            conn.setRequestProperty("Accept", accept);
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IOException("HTTP " + code);
+            }
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            reader.close();
+            return sb.toString();
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
         }
     }
 
@@ -1443,14 +1835,14 @@ public final class MainActivity extends Activity {
     private LinearLayout pageLayout() {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(dp(18), dp(8), dp(18), dp(20));
+        layout.setPadding(dp(14), dp(8), dp(14), dp(20));
         return layout;
     }
 
     private LinearLayout section(LinearLayout parent) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(14), dp(14), dp(14));
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
         card.setBackground(rounded(PANEL, 16, BORDER));
         LinearLayout.LayoutParams params = matchWrap();
         params.topMargin = dp(10);
@@ -1485,8 +1877,8 @@ public final class MainActivity extends Activity {
     private TextView actionButton(String title, boolean primary, Runnable action) {
         TextView button = label(title, 14, primary ? NAVY : WHITE, true);
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(12), dp(8), dp(12), dp(8));
-        button.setMinHeight(dp(42));
+        button.setPadding(dp(10), dp(10), dp(10), dp(10));
+        button.setMinHeight(dp(44));
         button.setBackground(rounded(primary ? GOLD : BLUE, 12, 0));
         if (action != null) {
             button.setOnClickListener(new View.OnClickListener() {
