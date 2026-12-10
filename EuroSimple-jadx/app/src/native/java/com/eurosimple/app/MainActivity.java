@@ -654,7 +654,7 @@ public final class MainActivity extends Activity {
     private LinearLayout buildHistoryPage() {
         LinearLayout pageLayout = pageLayout();
         pageLayout.addView(label("Historial de sorteos", 23, WHITE, true));
-        pageLayout.addView(label("Incluye los datos base y los sorteos que añadas en el móvil.", 14, MUTED, false));
+        pageLayout.addView(label("Incluye los datos base, sorteos añadidos y estado caliente/frío (" + periodMonths + "m).", 14, MUTED, false));
         addGap(pageLayout, 14);
         addPeriodPicker(pageLayout);
         addGap(pageLayout, 10);
@@ -699,9 +699,12 @@ public final class MainActivity extends Activity {
 
         addGap(pageLayout, 10);
         List<Draw> draws = activeDraws();
+        FrequencyProfile profile = buildProfile(draws);
         String latestDate = draws.isEmpty() ? "-" : draws.get(0).date;
         pageLayout.addView(label(draws.size() + " sorteos · últimos " + periodMonths
                 + " meses (último: " + latestDate + ")", 13, MUTED, false));
+        addGap(pageLayout, 8);
+        addTemperatureLegend(pageLayout);
 
         for (final Draw draw : draws) {
             LinearLayout card = section(pageLayout);
@@ -727,9 +730,9 @@ public final class MainActivity extends Activity {
             }
             card.addView(headerRow, matchWrap());
             addGap(card, 10);
-            addBalls(card, draw.numbers, false, null);
-            addGap(card, 6);
-            addBalls(card, draw.stars, true, null);
+            addTemperatureBalls(card, draw.numbers, false, profile);
+            addGap(card, 8);
+            addTemperatureBalls(card, draw.stars, true, profile);
         }
         return pageLayout;
     }
