@@ -116,6 +116,7 @@ public final class MainActivity extends Activity {
     private final List<SavedCombination> saved = new ArrayList<>();
     private FrameLayout content;
     private LinearLayout navigation;
+    private final View[] pageCache = new View[4];
     private int page = PAGE_GENERATE;
     private int periodMonths = 6;
     private int betCount = 1;
@@ -473,41 +474,59 @@ public final class MainActivity extends Activity {
     }
 
     private void renderPage() {
+        renderPage(true);
+    }
+
+    private void renderPage(boolean refresh) {
         if (content == null || navigation == null) {
             return;
         }
+        if (refresh) {
+            for (int i = 0; i < pageCache.length; i++) {
+                pageCache[i] = null;
+            }
+        }
         content.removeAllViews();
         navigation.removeAllViews();
-        switch (page) {
-            case PAGE_GENERATE:
-                LinearLayout generateLayout = buildGeneratePage();
-                final ScrollView generateScroll = scrollView(generateLayout);
-                content.addView(generateScroll);
-                if (pendingScrollToResults) {
-                    pendingScrollToResults = false;
-                    final View resultsCard = generateLayout.findViewWithTag("generated_results");
-                    if (resultsCard != null) {
-                        generateScroll.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                generateScroll.smoothScrollTo(0, Math.max(0, resultsCard.getTop() - dp(8)));
-                            }
-                        });
+
+        View pageView = pageCache[page];
+        if (pageView == null) {
+            switch (page) {
+                case PAGE_GENERATE:
+                    LinearLayout generateLayout = buildGeneratePage();
+                    pageView = scrollView(generateLayout);
+                    if (pendingScrollToResults) {
+                        pendingScrollToResults = false;
+                        final ScrollView generateScroll = (ScrollView) pageView;
+                        final View resultsCard = generateLayout.findViewWithTag("generated_results");
+                        if (resultsCard != null) {
+                            generateScroll.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    generateScroll.smoothScrollTo(0, Math.max(0, resultsCard.getTop() - dp(8)));
+                                }
+                            });
+                        }
                     }
-                }
-                break;
-            case PAGE_HISTORY:
-                content.addView(scrollView(buildHistoryPage()));
-                break;
-            case PAGE_STATS:
-                content.addView(scrollView(buildStatsPage()));
-                break;
-            case PAGE_SAVED:
-                content.addView(scrollView(buildSavedPage()));
-                break;
-            default:
-                throw new IllegalStateException("Pestaña desconocida: " + page);
+                    break;
+                case PAGE_HISTORY:
+                    pageView = scrollView(buildHistoryPage());
+                    break;
+                case PAGE_STATS:
+                    pageView = scrollView(buildStatsPage());
+                    break;
+                case PAGE_SAVED:
+                    pageView = scrollView(buildSavedPage());
+                    break;
+                default:
+                    throw new IllegalStateException("Pestaña desconocida: " + page);
+            }
+            pageCache[page] = pageView;
+        } else {
+            pendingScrollToResults = false;
         }
+        content.addView(pageView);
+
         String[] names = {"Generar", "Historial", "Estadísticas", "Guardadas"};
         for (int i = 0; i < names.length; i++) {
             final int selected = i;
@@ -520,7 +539,7 @@ public final class MainActivity extends Activity {
                 @Override
                 public void onClick(View view) {
                     page = selected;
-                    renderPage();
+                    renderPage(false);
                 }
             });
         }
