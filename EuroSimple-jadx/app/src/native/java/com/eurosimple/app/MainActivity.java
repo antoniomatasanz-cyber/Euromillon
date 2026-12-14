@@ -683,8 +683,11 @@ public final class MainActivity extends Activity {
             @Override
             public void onClick(View view) {
                 try {
-                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.loteriasyapuestas.es/es/euromillones"));
-                    startActivity(intent);
+                    Uri uri = Uri.parse("https://www.loteriasyapuestas.es/es/euromillones");
+                    Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                    intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(Intent.createChooser(intent, "Abrir web oficial"));
                 } catch (Exception e) {
                     message("No se pudo abrir la página oficial.");
                 }
@@ -1045,10 +1048,10 @@ public final class MainActivity extends Activity {
             ordered = rankedValues(frequencies, stars ? 12 : 50, stars ? 12 : 50, false);
         }
         int count = Math.min(limit, ordered.size());
-        for (int start = 0; start < count; start += 4) {
+        for (int start = 0; start < count; start += 5) {
             LinearLayout row = new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            for (int i = start; i < start + 4; i++) {
+            for (int i = start; i < start + 5; i++) {
                 if (i < count) {
                     int value = ordered.get(i);
                     LinearLayout cell = new LinearLayout(this);
