@@ -702,7 +702,7 @@ public final class MainActivity extends Activity {
             @Override
             public void onClick(View view) {
                 try {
-                    Uri uri = Uri.parse("https://www.loteriasyapuestas.es/es/euromillones");
+                    Uri uri = Uri.parse("https://www.loteriasyapuestas.es/");
                     Intent intent = new Intent(Intent.ACTION_VIEW, uri);
                     intent.addCategory(Intent.CATEGORY_BROWSABLE);
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
