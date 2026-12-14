@@ -6,10 +6,12 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -654,7 +656,7 @@ public final class MainActivity extends Activity {
     private LinearLayout buildHistoryPage() {
         LinearLayout pageLayout = pageLayout();
         pageLayout.addView(label("Historial de sorteos", 23, WHITE, true));
-        pageLayout.addView(label("Incluye los datos base, sorteos añadidos y estado caliente/frío (" + periodMonths + "m).", 14, MUTED, false));
+        pageLayout.addView(label("Incluye los datos base, sorteos oficiales y estado caliente/frío (" + periodMonths + "m).", 14, MUTED, false));
         addGap(pageLayout, 14);
         addPeriodPicker(pageLayout);
         addGap(pageLayout, 10);
@@ -675,12 +677,17 @@ public final class MainActivity extends Activity {
         historyActions.addView(syncButton, matchWrap());
         addGap(historyActions, 8);
 
-        TextView addDrawButton = actionButton("+ Añadir sorteo manualmente", false, null);
-        historyActions.addView(addDrawButton, matchWrap());
-        addDrawButton.setOnClickListener(new View.OnClickListener() {
+        TextView officialWebButton = actionButton("🌐 Ver sorteos en la web oficial (Loterías y Apuestas)", false, null);
+        historyActions.addView(officialWebButton, matchWrap());
+        officialWebButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                showAddDrawDialog();
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.loteriasyapuestas.es/es/euromillones"));
+                    startActivity(intent);
+                } catch (Exception e) {
+                    message("No se pudo abrir la página oficial.");
+                }
             }
         });
         pageLayout.addView(historyActions, matchWrap());
@@ -1592,12 +1599,23 @@ public final class MainActivity extends Activity {
             if (item == null || !item.has("drawTime")) {
                 continue;
             }
-            JSONObject results = item.optJSONObject("results");
-            if (results == null) {
+            JSONObject resultsObj = null;
+            if (item.has("results")) {
+                Object rawResults = item.get("results");
+                if (rawResults instanceof JSONArray) {
+                    JSONArray arr = (JSONArray) rawResults;
+                    if (arr.length() > 0) {
+                        resultsObj = arr.optJSONObject(0);
+                    }
+                } else if (rawResults instanceof JSONObject) {
+                    resultsObj = (JSONObject) rawResults;
+                }
+            }
+            if (resultsObj == null) {
                 continue;
             }
-            JSONArray primary = results.optJSONArray("primary");
-            JSONArray secondary = results.optJSONArray("secondary");
+            JSONArray primary = resultsObj.optJSONArray("primary");
+            JSONArray secondary = resultsObj.optJSONArray("secondary");
             if (primary == null || secondary == null) {
                 continue;
             }
@@ -1689,34 +1707,48 @@ public final class MainActivity extends Activity {
     }
 
     private String httpGet(String rawUrl, String accept) throws IOException {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(rawUrl);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(12000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "EuroMillon-Android/" + APP_VERSION);
-            conn.setRequestProperty("Accept", accept);
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) {
-                throw new IOException("HTTP " + code);
-            }
-            BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line).append('\n');
-            }
-            reader.close();
-            return sb.toString();
-        } finally {
-            if (conn != null) {
+        String currentUrl = rawUrl;
+        int redirects = 0;
+        while (redirects < 5) {
+            URL url = new URL(currentUrl);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            try {
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(12000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent", "EuroMillon-Android/" + APP_VERSION);
+                conn.setRequestProperty("Accept", accept);
+                int code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                        || code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == HttpURLConnection.HTTP_SEE_OTHER
+                        || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc != null && !loc.isEmpty()) {
+                        URL base = new URL(currentUrl);
+                        currentUrl = new URL(base, loc).toExternalForm();
+                        redirects++;
+                        continue;
+                    }
+                }
+                if (code < 200 || code >= 300) {
+                    throw new IOException("HTTP " + code);
+                }
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+                reader.close();
+                return sb.toString();
+            } finally {
                 conn.disconnect();
             }
         }
+        throw new IOException("Demasiados redireccionamientos HTTP");
     }
 
     private List<Integer> readNumberArray(JSONArray source) throws JSONException {
