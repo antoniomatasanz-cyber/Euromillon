@@ -79,8 +79,8 @@ public final class MainActivity extends Activity {
     private static final String FALLBACK_CSV_URL =
             "https://docs.google.com/spreadsheets/d/e/2PACX-1vRy91wfK2JteoMi1ZOhGm0D1RKJfDTbEOj6rfnrB6-X7n2Q1nfFwBZBpcivHRdg3pSwxSQgLA3KpW7v/pub?output=csv";
 
-    private static final int HOT_LIMIT_NUMBERS = 12;
-    private static final int COLD_LIMIT_NUMBERS = 12;
+    private static final int HOT_LIMIT_NUMBERS = 25;
+    private static final int COLD_LIMIT_NUMBERS = 25;
     private static final int HOT_LIMIT_STARS = 4;
     private static final int COLD_LIMIT_STARS = 4;
 
