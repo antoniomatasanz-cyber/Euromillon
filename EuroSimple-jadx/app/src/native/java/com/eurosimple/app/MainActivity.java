@@ -126,6 +126,7 @@ public final class MainActivity extends Activity {
     private final Map<String, TextView> manualBallViews = new HashMap<>();
     private TextView manualSelectionInfo;
     private TextView manualSaveButton;
+    private LinearLayout manualCombinationPreview;
     private String generatedMethod = "";
     private String generatedLabel = "";
     private boolean pendingScrollToResults;
@@ -735,6 +736,14 @@ public final class MainActivity extends Activity {
         });
 
         addGap(ticket, 8);
+        manualCombinationPreview = new LinearLayout(this);
+        manualCombinationPreview.setOrientation(LinearLayout.VERTICAL);
+        manualCombinationPreview.setPadding(dp(10), dp(8), dp(10), dp(8));
+        manualCombinationPreview.setBackground(rounded(NAVY, 12, BORDER));
+        ticket.addView(manualCombinationPreview, matchWrap());
+        renderManualCombinationPreview(profile);
+
+        addGap(ticket, 8);
         manualSaveButton = actionButton("Guardar combinación manual", true, null);
         ticket.addView(manualSaveButton, matchWrap());
         boolean complete = manualNumbers.size() == 5 && manualStars.size() == 2;
@@ -755,6 +764,45 @@ public final class MainActivity extends Activity {
                 renderPage();
             }
         });
+    }
+
+    private void renderManualCombinationPreview(FrequencyProfile profile) {
+        if (manualCombinationPreview == null) {
+            return;
+        }
+        manualCombinationPreview.removeAllViews();
+        manualCombinationPreview.addView(label("Combinación que estás rellenando", 14, GOLD, true));
+        addGap(manualCombinationPreview, 6);
+        manualCombinationPreview.addView(label("Números", 11, MUTED, true));
+        addManualPreviewRow(manualCombinationPreview, manualNumbers, 5, false, profile);
+        addGap(manualCombinationPreview, 5);
+        manualCombinationPreview.addView(label("Estrellas", 11, MUTED, true));
+        addManualPreviewRow(manualCombinationPreview, manualStars, 2, true, profile);
+    }
+
+    private void addManualPreviewRow(LinearLayout parent, List<Integer> selected, int slots,
+                                    boolean stars, FrequencyProfile profile) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        for (int i = 0; i < slots; i++) {
+            if (i < selected.size()) {
+                int value = selected.get(i);
+                TextView selectedBall = ball(value, stars,
+                        tempBorderColor(temperatureOf(value, stars, profile)),
+                        temperatureOf(value, stars, profile) == TEMP_NEUTRAL ? 0 : 2);
+                selectedBall.setTextSize(12);
+                row.addView(selectedBall, new LinearLayout.LayoutParams(dp(34), dp(34)));
+            } else {
+                TextView emptyBall = label("··", 12, MUTED, true);
+                emptyBall.setGravity(Gravity.CENTER);
+                emptyBall.setBackground(rounded(PANEL, 100, BORDER));
+                row.addView(emptyBall, new LinearLayout.LayoutParams(dp(34), dp(34)));
+            }
+            if (i < slots - 1) {
+                row.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+            }
+        }
+        parent.addView(row, matchWrap());
     }
 
     private void addManualBallGrid(LinearLayout parent, final boolean stars, int columns,
@@ -821,6 +869,7 @@ public final class MainActivity extends Activity {
             return;
         }
         updateManualBallStyle(value, stars, profile);
+        renderManualCombinationPreview(profile);
         if (manualSelectionInfo != null) {
             manualSelectionInfo.setText("Números: " + manualNumbers.size() + "/5   ·   Estrellas: "
                     + manualStars.size() + "/2");
@@ -839,6 +888,7 @@ public final class MainActivity extends Activity {
         for (int value = 1; value <= 12; value++) {
             updateManualBallStyle(value, true, profile);
         }
+        renderManualCombinationPreview(profile);
         if (manualSelectionInfo != null) {
             manualSelectionInfo.setText("Números: " + manualNumbers.size() + "/5   ·   Estrellas: "
                     + manualStars.size() + "/2");
