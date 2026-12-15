@@ -642,6 +642,19 @@ public final class MainActivity extends Activity {
             copyParams.leftMargin = dp(8);
             secondaryRow.addView(copy, copyParams);
             card.addView(secondaryRow, matchWrap());
+            addGap(card, 8);
+            TextView clearGenerated = actionButton("Limpiar combinaciones generadas", false, null);
+            card.addView(clearGenerated, matchWrap());
+            clearGenerated.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    generatedBets.clear();
+                    generatedMethod = "";
+                    generatedLabel = "";
+                    renderPage();
+                    message("Combinaciones generadas limpiadas");
+                }
+            });
 
             save.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -730,11 +743,8 @@ public final class MainActivity extends Activity {
             public void onClick(View view) {
                 manualNumbers.clear();
                 manualStars.clear();
-                generatedBets.clear();
-                generatedMethod = "";
-                generatedLabel = "";
-                renderPage();
-                message("Boleto y combinaciones limpiados");
+                refreshManualTicket(profile);
+                message("Boleto limpio");
             }
         });
 
