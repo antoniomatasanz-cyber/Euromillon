@@ -487,6 +487,10 @@ public final class MainActivity extends Activity {
         if (content == null || navigation == null) {
             return;
         }
+        final int previousScrollY = content.getChildCount() > 0
+                && content.getChildAt(0) instanceof ScrollView
+                ? ((ScrollView) content.getChildAt(0)).getScrollY() : 0;
+        final boolean restoreScroll = refresh && !pendingScrollToResults && previousScrollY > 0;
         if (refresh) {
             for (int i = 0; i < pageCache.length; i++) {
                 pageCache[i] = null;
@@ -532,6 +536,15 @@ public final class MainActivity extends Activity {
             pendingScrollToResults = false;
         }
         content.addView(pageView);
+        if (restoreScroll && pageView instanceof ScrollView) {
+            final ScrollView restoredPage = (ScrollView) pageView;
+            restoredPage.post(new Runnable() {
+                @Override
+                public void run() {
+                    restoredPage.scrollTo(0, previousScrollY);
+                }
+            });
+        }
 
         String[] names = {"Generar", "Historial", "Estadísticas", "Guardadas"};
         for (int i = 0; i < names.length; i++) {
