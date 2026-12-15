@@ -730,8 +730,11 @@ public final class MainActivity extends Activity {
             public void onClick(View view) {
                 manualNumbers.clear();
                 manualStars.clear();
-                refreshManualTicket(profile);
-                message("Boleto limpio");
+                generatedBets.clear();
+                generatedMethod = "";
+                generatedLabel = "";
+                renderPage();
+                message("Boleto y combinaciones limpiados");
             }
         });
 
