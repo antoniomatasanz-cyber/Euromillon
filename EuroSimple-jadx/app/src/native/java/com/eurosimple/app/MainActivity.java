@@ -811,21 +811,21 @@ public final class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         for (int i = 0; i < slots; i++) {
+            LinearLayout.LayoutParams slotParams = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            if (i > 0) {
+                slotParams.leftMargin = dp(4);
+            }
             if (i < selected.size()) {
-                int value = selected.get(i);
-                TextView selectedBall = ball(value, stars,
-                        tempBorderColor(temperatureOf(value, stars, profile)),
-                        temperatureOf(value, stars, profile) == TEMP_NEUTRAL ? 0 : 2);
-                selectedBall.setTextSize(12);
-                row.addView(selectedBall, new LinearLayout.LayoutParams(dp(34), dp(34)));
+                row.addView(statBallCell(selected.get(i), stars, profile, false), slotParams);
             } else {
                 TextView emptyBall = label("··", 12, MUTED, true);
                 emptyBall.setGravity(Gravity.CENTER);
                 emptyBall.setBackground(rounded(PANEL, 100, BORDER));
-                row.addView(emptyBall, new LinearLayout.LayoutParams(dp(34), dp(34)));
-            }
-            if (i < slots - 1) {
-                row.addView(new View(this), new LinearLayout.LayoutParams(dp(6), 1));
+                FrameLayout emptySlot = new FrameLayout(this);
+                emptySlot.addView(emptyBall, new FrameLayout.LayoutParams(
+                        dp(34), dp(34), Gravity.CENTER));
+                row.addView(emptySlot, slotParams);
             }
         }
         parent.addView(row, matchWrap());
@@ -1549,44 +1549,49 @@ public final class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         for (int i = 0; i < values.size(); i++) {
             int value = values.get(i);
-            int temp = temperatureOf(value, stars, profile);
-            int count = stars ? profile.starCounts[value] : profile.numberCounts[value];
             boolean matched = matchedValues.contains(value);
-
-            LinearLayout cell = new LinearLayout(this);
-            cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setGravity(Gravity.CENTER_HORIZONTAL);
-            cell.setPadding(dp(2), dp(8), dp(2), dp(8));
-            int cardBg = temp == TEMP_HOT ? HOT_BG : (temp == TEMP_COLD ? COLD_BG : PANEL);
-            int cardStroke = matched ? MATCH_COLOR : (temp == TEMP_NEUTRAL ? BORDER : tempBorderColor(temp));
-            cell.setBackground(rounded(cardBg, 12, cardStroke));
-
-            int ballSize = stars ? dp(36) : dp(34);
-            TextView ballView = ball(value, stars, matched ? MATCH_COLOR : tempBorderColor(temp),
-                    (matched || temp != TEMP_NEUTRAL) ? 2 : 0);
-            cell.addView(ballView, new LinearLayout.LayoutParams(ballSize, ballSize));
-
-            String tagText = temp == TEMP_HOT ? "Caliente" : (temp == TEMP_COLD ? "Frío" : "Medio");
-            int tagColor = temp == TEMP_HOT ? HOT_COLOR : (temp == TEMP_COLD ? COLD_COLOR : MUTED);
-            TextView tag = label(tagText, 9, tagColor, true);
-            tag.setSingleLine(true);
-            tag.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams tagParams = matchWrap();
-            tagParams.topMargin = dp(5);
-            cell.addView(tag, tagParams);
-
-            TextView freq = label(count + "x", 10, WHITE, false);
-            freq.setGravity(Gravity.CENTER);
-            cell.addView(freq, matchWrap());
 
             LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
             if (i > 0) {
                 cellParams.leftMargin = dp(4);
             }
-            row.addView(cell, cellParams);
+            row.addView(statBallCell(value, stars, profile, matched), cellParams);
         }
         parent.addView(row, matchWrap());
+    }
+
+    private LinearLayout statBallCell(int value, boolean stars, FrequencyProfile profile,
+                                      boolean matched) {
+        int temp = temperatureOf(value, stars, profile);
+        int count = stars ? profile.starCounts[value] : profile.numberCounts[value];
+
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(dp(2), dp(8), dp(2), dp(8));
+        int cardBg = temp == TEMP_HOT ? HOT_BG : (temp == TEMP_COLD ? COLD_BG : PANEL);
+        int cardStroke = matched ? MATCH_COLOR : (temp == TEMP_NEUTRAL ? BORDER : tempBorderColor(temp));
+        cell.setBackground(rounded(cardBg, 12, cardStroke));
+
+        int ballSize = stars ? dp(36) : dp(34);
+        TextView ballView = ball(value, stars, matched ? MATCH_COLOR : tempBorderColor(temp),
+                (matched || temp != TEMP_NEUTRAL) ? 2 : 0);
+        cell.addView(ballView, new LinearLayout.LayoutParams(ballSize, ballSize));
+
+        String tagText = temp == TEMP_HOT ? "Caliente" : (temp == TEMP_COLD ? "Frío" : "Medio");
+        int tagColor = temp == TEMP_HOT ? HOT_COLOR : (temp == TEMP_COLD ? COLD_COLOR : MUTED);
+        TextView tag = label(tagText, 9, tagColor, true);
+        tag.setSingleLine(true);
+        tag.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tagParams = matchWrap();
+        tagParams.topMargin = dp(5);
+        cell.addView(tag, tagParams);
+
+        TextView freq = label(count + "x", 10, WHITE, false);
+        freq.setGravity(Gravity.CENTER);
+        cell.addView(freq, matchWrap());
+        return cell;
     }
 
     private int tempBorderColor(int temp) {
