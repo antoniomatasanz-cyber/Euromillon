@@ -121,6 +121,11 @@ public final class MainActivity extends Activity {
     private int periodMonths = 6;
     private int betCount = 1;
     private final List<Combination> generatedBets = new ArrayList<>();
+    private final List<Integer> manualNumbers = new ArrayList<>();
+    private final List<Integer> manualStars = new ArrayList<>();
+    private final Map<String, TextView> manualBallViews = new HashMap<>();
+    private TextView manualSelectionInfo;
+    private TextView manualSaveButton;
     private String generatedMethod = "";
     private String generatedLabel = "";
     private boolean pendingScrollToResults;
@@ -560,8 +565,10 @@ public final class MainActivity extends Activity {
         addGap(pageLayout, 8);
         addCriteriaGrid(pageLayout);
 
+        FrequencyProfile profile = buildProfile(activeDraws());
+        addManualTicket(pageLayout, profile);
+
         if (!generatedBets.isEmpty()) {
-            FrequencyProfile profile = buildProfile(activeDraws());
             addGap(pageLayout, 16);
             LinearLayout card = section(pageLayout);
             card.setTag("generated_results");
@@ -670,6 +677,155 @@ public final class MainActivity extends Activity {
         pageLayout.addView(label("Las frecuencias describen sorteos pasados (" + activeDraws().size()
                 + " sorteos en " + periodMonths + " meses) y no predicen resultados futuros.", 12, MUTED, false));
         return pageLayout;
+    }
+
+    private void addManualTicket(LinearLayout parent, final FrequencyProfile profile) {
+        addGap(parent, 16);
+        LinearLayout ticket = section(parent);
+        ticket.setBackground(rounded(PANEL_ALT, 16, BORDER));
+        ticket.addView(label("Boleto manual", 18, WHITE, true));
+        addGap(ticket, 4);
+        ticket.addView(label("Toca las bolas para elegir 5 números y 2 estrellas.", 13, MUTED, false));
+        addGap(ticket, 8);
+        addTemperatureLegend(ticket);
+        addGap(ticket, 8);
+        manualSelectionInfo = label("Números: " + manualNumbers.size() + "/5   ·   Estrellas: "
+                + manualStars.size() + "/2", 14, GOLD, true);
+        ticket.addView(manualSelectionInfo, matchWrap());
+        manualBallViews.clear();
+
+        addGap(ticket, 10);
+        ticket.addView(label("Números", 14, WHITE, true));
+        addManualBallGrid(ticket, false, 5, profile);
+        addGap(ticket, 10);
+        ticket.addView(label("Estrellas", 14, WHITE, true));
+        addManualBallGrid(ticket, true, 6, profile);
+
+        addGap(ticket, 12);
+        manualSaveButton = actionButton("Guardar combinación manual", true, null);
+        ticket.addView(manualSaveButton, matchWrap());
+        boolean complete = manualNumbers.size() == 5 && manualStars.size() == 2;
+        manualSaveButton.setEnabled(complete);
+        manualSaveButton.setAlpha(complete ? 1f : 0.45f);
+        manualSaveButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                if (manualNumbers.size() != 5 || manualStars.size() != 2) {
+                    return;
+                }
+                saved.add(0, new SavedCombination("Boleto manual · " + periodMonths + " meses",
+                        new ArrayList<>(manualNumbers), new ArrayList<>(manualStars)));
+                persistSavedCombinations();
+                manualNumbers.clear();
+                manualStars.clear();
+                message("Combinación manual guardada");
+                renderPage();
+            }
+        });
+    }
+
+    private void addManualBallGrid(LinearLayout parent, final boolean stars, int columns,
+                                   final FrequencyProfile profile) {
+        int max = stars ? 12 : 50;
+        int count = stars ? 2 : 5;
+        for (int start = 1; start <= max; start += columns) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            for (int value = start; value < start + columns; value++) {
+                if (value <= max) {
+                    final int selectedValue = value;
+                    LinearLayout cell = new LinearLayout(this);
+                    cell.setOrientation(LinearLayout.VERTICAL);
+                    cell.setGravity(Gravity.CENTER);
+                    cell.setPadding(0, dp(3), 0, dp(3));
+                    TextView choice = ball(value, stars, tempBorderColor(temperatureOf(value, stars, profile)),
+                            temperatureOf(value, stars, profile) == TEMP_NEUTRAL ? 0 : 2);
+                    choice.setTextSize(12);
+                    cell.setMinimumHeight(dp(52));
+                    cell.setClickable(true);
+                    cell.setFocusable(true);
+                    cell.setContentDescription(manualBallDescription(value, stars, profile));
+                    cell.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View view) {
+                            toggleManualBall(selectedValue, stars, count, profile);
+                        }
+                    });
+                    int availableWidthDp = (int) (getResources().getDisplayMetrics().widthPixels
+                            / getResources().getDisplayMetrics().density) - 52;
+                    int ballSizeDp = Math.max(34, Math.min(44, availableWidthDp / 6 - 4));
+                    if (!stars) {
+                        ballSizeDp = Math.min(44, ballSizeDp + 5);
+                    }
+                    cell.addView(choice, new LinearLayout.LayoutParams(dp(ballSizeDp), dp(ballSizeDp)));
+                    int frequency = stars ? profile.starCounts[value] : profile.numberCounts[value];
+                    TextView frequencyLabel = label(frequency + "x", 10, MUTED, false);
+                    frequencyLabel.setGravity(Gravity.CENTER);
+                    cell.addView(frequencyLabel, matchWrap());
+                    row.addView(cell, new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                    manualBallViews.put(manualBallKey(value, stars), choice);
+                    updateManualBallStyle(value, stars, profile);
+                } else {
+                    row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+                }
+            }
+            LinearLayout.LayoutParams rowParams = matchWrap();
+            rowParams.topMargin = dp(3);
+            parent.addView(row, rowParams);
+        }
+    }
+
+    private void toggleManualBall(int value, boolean stars, int maxSelected, FrequencyProfile profile) {
+        List<Integer> selection = stars ? manualStars : manualNumbers;
+        if (selection.contains(value)) {
+            selection.remove(Integer.valueOf(value));
+        } else if (selection.size() < maxSelected) {
+            selection.add(value);
+            Collections.sort(selection);
+        } else {
+            message(stars ? "Elige solo 2 estrellas." : "Elige solo 5 números.");
+            return;
+        }
+        updateManualBallStyle(value, stars, profile);
+        if (manualSelectionInfo != null) {
+            manualSelectionInfo.setText("Números: " + manualNumbers.size() + "/5   ·   Estrellas: "
+                    + manualStars.size() + "/2");
+        }
+        if (manualSaveButton != null) {
+            boolean complete = manualNumbers.size() == 5 && manualStars.size() == 2;
+            manualSaveButton.setEnabled(complete);
+            manualSaveButton.setAlpha(complete ? 1f : 0.45f);
+        }
+    }
+
+    private void updateManualBallStyle(int value, boolean stars, FrequencyProfile profile) {
+        TextView choice = manualBallViews.get(manualBallKey(value, stars));
+        if (choice == null) {
+            return;
+        }
+        boolean selected = (stars ? manualStars : manualNumbers).contains(value);
+        int temperature = temperatureOf(value, stars, profile);
+        int border = tempBorderColor(temperature);
+        choice.setBackground(rounded(selected ? MATCH_COLOR : (stars ? GOLD : BLUE), 100,
+                border, selected ? 3 : (temperature == TEMP_NEUTRAL ? 0 : 2)));
+        choice.setTextColor(stars && !selected ? NAVY : WHITE);
+        choice.setContentDescription(manualBallDescription(value, stars, profile)
+                + (selected ? ", seleccionada" : ", no seleccionada"));
+        choice.setSelected(selected);
+    }
+
+    private String manualBallDescription(int value, boolean stars, FrequencyProfile profile) {
+        int frequency = stars ? profile.starCounts[value] : profile.numberCounts[value];
+        int temperature = temperatureOf(value, stars, profile);
+        String status = temperature == TEMP_HOT ? "caliente"
+                : temperature == TEMP_COLD ? "fría" : "neutra";
+        return (stars ? "Estrella " : "Número ") + value + ", " + frequency
+                + " apariciones, " + status;
+    }
+
+    private String manualBallKey(int value, boolean stars) {
+        return (stars ? "S" : "N") + value;
     }
 
     private LinearLayout buildHistoryPage() {
