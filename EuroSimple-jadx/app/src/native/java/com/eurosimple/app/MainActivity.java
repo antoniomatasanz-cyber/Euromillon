@@ -702,6 +702,39 @@ public final class MainActivity extends Activity {
         addManualBallGrid(ticket, true, 6, profile);
 
         addGap(ticket, 12);
+        LinearLayout ticketActions = new LinearLayout(this);
+        ticketActions.setOrientation(LinearLayout.HORIZONTAL);
+        TextView randomize = actionButton("Aleatorio", false, null);
+        TextView clear = actionButton("Limpiar", false, null);
+        ticketActions.addView(randomize, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        clearParams.leftMargin = dp(8);
+        ticketActions.addView(clear, clearParams);
+        ticket.addView(ticketActions, matchWrap());
+        randomize.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                manualNumbers.clear();
+                manualNumbers.addAll(randomValues(50, 5));
+                manualStars.clear();
+                manualStars.addAll(randomValues(12, 2));
+                refreshManualTicket(profile);
+                message("Boleto aleatorio listo");
+            }
+        });
+        clear.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                manualNumbers.clear();
+                manualStars.clear();
+                refreshManualTicket(profile);
+                message("Boleto limpio");
+            }
+        });
+
+        addGap(ticket, 8);
         manualSaveButton = actionButton("Guardar combinación manual", true, null);
         ticket.addView(manualSaveButton, matchWrap());
         boolean complete = manualNumbers.size() == 5 && manualStars.size() == 2;
@@ -788,6 +821,24 @@ public final class MainActivity extends Activity {
             return;
         }
         updateManualBallStyle(value, stars, profile);
+        if (manualSelectionInfo != null) {
+            manualSelectionInfo.setText("Números: " + manualNumbers.size() + "/5   ·   Estrellas: "
+                    + manualStars.size() + "/2");
+        }
+        if (manualSaveButton != null) {
+            boolean complete = manualNumbers.size() == 5 && manualStars.size() == 2;
+            manualSaveButton.setEnabled(complete);
+            manualSaveButton.setAlpha(complete ? 1f : 0.45f);
+        }
+    }
+
+    private void refreshManualTicket(FrequencyProfile profile) {
+        for (int value = 1; value <= 50; value++) {
+            updateManualBallStyle(value, false, profile);
+        }
+        for (int value = 1; value <= 12; value++) {
+            updateManualBallStyle(value, true, profile);
+        }
         if (manualSelectionInfo != null) {
             manualSelectionInfo.setText("Números: " + manualNumbers.size() + "/5   ·   Estrellas: "
                     + manualStars.size() + "/2");
