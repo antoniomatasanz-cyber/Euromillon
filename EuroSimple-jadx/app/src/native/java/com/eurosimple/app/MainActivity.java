@@ -645,16 +645,9 @@ public final class MainActivity extends Activity {
             card.addView(save, matchWrap());
             addGap(card, 8);
 
-            LinearLayout secondaryRow = new LinearLayout(this);
-            secondaryRow.setOrientation(LinearLayout.HORIZONTAL);
+            addGap(card, 8);
             TextView regen = actionButton(generatedBets.size() == 1 ? "Generar otra" : "Generar otras", false, null);
-            TextView copy = actionButton(generatedBets.size() == 1 ? "Copiar" : "Copiar todas", false, null);
-            secondaryRow.addView(regen, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            copyParams.leftMargin = dp(8);
-            secondaryRow.addView(copy, copyParams);
-            card.addView(secondaryRow, matchWrap());
+            card.addView(regen, matchWrap());
             addGap(card, 8);
             TextView clearGenerated = actionButton("Limpiar combinaciones generadas", false, null);
             card.addView(clearGenerated, matchWrap());
@@ -693,12 +686,6 @@ public final class MainActivity extends Activity {
                     generate(generatedMethod);
                 }
             });
-            copy.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View view) {
-                    copyCombinations(generatedBets);
-                }
-            });
         }
         addGap(pageLayout, 12);
         pageLayout.addView(label("Las frecuencias describen sorteos pasados (" + activeDraws().size()
@@ -707,38 +694,43 @@ public final class MainActivity extends Activity {
     }
 
     private void addManualTicket(LinearLayout parent, final FrequencyProfile profile) {
-        addGap(parent, 16);
+        addGap(parent, 10);
         LinearLayout ticket = section(parent);
         ticket.setBackground(rounded(PANEL_ALT, 16, BORDER));
         ticket.addView(label("Boleto manual", 18, WHITE, true));
         addGap(ticket, 4);
         ticket.addView(label("Toca las bolas para elegir 5 números y 2 estrellas.", 13, MUTED, false));
-        addGap(ticket, 8);
+        addGap(ticket, 6);
         addTemperatureLegend(ticket);
-        addGap(ticket, 8);
+        addGap(ticket, 6);
         manualSelectionInfo = label("Números: " + manualNumbers.size() + "/5   ·   Estrellas: "
                 + manualStars.size() + "/2", 14, GOLD, true);
         ticket.addView(manualSelectionInfo, matchWrap());
         manualBallViews.clear();
 
-        addGap(ticket, 10);
+        addGap(ticket, 6);
         ticket.addView(label("Números", 14, WHITE, true));
         addManualBallGrid(ticket, false, 5, profile);
-        addGap(ticket, 10);
+        addGap(ticket, 6);
         ticket.addView(label("Estrellas", 14, WHITE, true));
         addManualBallGrid(ticket, true, 6, profile);
 
-        addGap(ticket, 12);
+        addGap(ticket, 8);
         LinearLayout ticketActions = new LinearLayout(this);
         ticketActions.setOrientation(LinearLayout.HORIZONTAL);
         TextView randomize = actionButton("Aleatorio", false, null);
         TextView clear = actionButton("Limpiar", false, null);
+        manualSaveButton = actionButton("Guardar", true, null);
         ticketActions.addView(randomize, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        clearParams.leftMargin = dp(8);
+        clearParams.leftMargin = dp(6);
         ticketActions.addView(clear, clearParams);
+        LinearLayout.LayoutParams saveActionParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        saveActionParams.leftMargin = dp(6);
+        ticketActions.addView(manualSaveButton, saveActionParams);
         ticket.addView(ticketActions, matchWrap());
         randomize.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -761,7 +753,7 @@ public final class MainActivity extends Activity {
             }
         });
 
-        addGap(ticket, 8);
+        addGap(ticket, 6);
         manualCombinationPreview = new LinearLayout(this);
         manualCombinationPreview.setOrientation(LinearLayout.VERTICAL);
         manualCombinationPreview.setPadding(dp(10), dp(8), dp(10), dp(8));
@@ -769,9 +761,6 @@ public final class MainActivity extends Activity {
         ticket.addView(manualCombinationPreview, matchWrap());
         renderManualCombinationPreview(profile);
 
-        addGap(ticket, 8);
-        manualSaveButton = actionButton("Guardar combinación manual", true, null);
-        ticket.addView(manualSaveButton, matchWrap());
         boolean complete = manualNumbers.size() == 5 && manualStars.size() == 2;
         manualSaveButton.setEnabled(complete);
         manualSaveButton.setAlpha(complete ? 1f : 0.45f);
@@ -797,12 +786,10 @@ public final class MainActivity extends Activity {
             return;
         }
         manualCombinationPreview.removeAllViews();
-        manualCombinationPreview.addView(label("Combinación que estás rellenando", 14, GOLD, true));
-        addGap(manualCombinationPreview, 6);
-        manualCombinationPreview.addView(label("Números", 11, MUTED, true));
+        manualCombinationPreview.addView(label("Combinación que estás rellenando", 13, GOLD, true));
+        addGap(manualCombinationPreview, 4);
         addManualPreviewRow(manualCombinationPreview, manualNumbers, 5, false, profile);
-        addGap(manualCombinationPreview, 5);
-        manualCombinationPreview.addView(label("Estrellas", 11, MUTED, true));
+        addGap(manualCombinationPreview, 4);
         addManualPreviewRow(manualCombinationPreview, manualStars, 2, true, profile);
     }
 
@@ -844,11 +831,11 @@ public final class MainActivity extends Activity {
                     LinearLayout cell = new LinearLayout(this);
                     cell.setOrientation(LinearLayout.VERTICAL);
                     cell.setGravity(Gravity.CENTER);
-                    cell.setPadding(0, dp(3), 0, dp(3));
+                    cell.setPadding(0, dp(2), 0, dp(2));
                     TextView choice = ball(value, stars, tempBorderColor(temperatureOf(value, stars, profile)),
                             temperatureOf(value, stars, profile) == TEMP_NEUTRAL ? 0 : 2);
                     choice.setTextSize(12);
-                    cell.setMinimumHeight(dp(52));
+                    cell.setMinimumHeight(dp(46));
                     cell.setClickable(true);
                     cell.setFocusable(true);
                     cell.setContentDescription(manualBallDescription(value, stars, profile));
@@ -866,7 +853,7 @@ public final class MainActivity extends Activity {
                     }
                     cell.addView(choice, new LinearLayout.LayoutParams(dp(ballSizeDp), dp(ballSizeDp)));
                     int frequency = stars ? profile.starCounts[value] : profile.numberCounts[value];
-                    TextView frequencyLabel = label(frequency + "x", 10, MUTED, false);
+                    TextView frequencyLabel = label(frequency + "x", 9, MUTED, false);
                     frequencyLabel.setGravity(Gravity.CENTER);
                     cell.addView(frequencyLabel, matchWrap());
                     row.addView(cell, new LinearLayout.LayoutParams(0,
@@ -878,7 +865,7 @@ public final class MainActivity extends Activity {
                 }
             }
             LinearLayout.LayoutParams rowParams = matchWrap();
-            rowParams.topMargin = dp(3);
+            rowParams.topMargin = dp(2);
             parent.addView(row, rowParams);
         }
     }
@@ -1569,7 +1556,7 @@ public final class MainActivity extends Activity {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(dp(2), dp(8), dp(2), dp(8));
+        cell.setPadding(dp(2), dp(5), dp(2), dp(5));
         int cardBg = temp == TEMP_HOT ? HOT_BG : (temp == TEMP_COLD ? COLD_BG : PANEL);
         int cardStroke = matched ? MATCH_COLOR : (temp == TEMP_NEUTRAL ? BORDER : tempBorderColor(temp));
         cell.setBackground(rounded(cardBg, 12, cardStroke));
