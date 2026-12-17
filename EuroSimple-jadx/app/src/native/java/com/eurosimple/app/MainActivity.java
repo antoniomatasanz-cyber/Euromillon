@@ -114,6 +114,11 @@ public final class MainActivity extends Activity {
     private final List<Draw> syncedDraws = new ArrayList<>();
     private final List<Draw> customDraws = new ArrayList<>();
     private final List<SavedCombination> saved = new ArrayList<>();
+    private List<Draw> cachedDraws;
+    private FrequencyProfile cachedProfile;
+    private int cachedDrawsPeriod = -1;
+    private boolean drawsCacheDirty = true;
+    private boolean pagesPrebuilt;
     private FrameLayout content;
     private LinearLayout navigation;
     private final View[] pageCache = new View[4];
@@ -566,6 +571,41 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(58)));
         setContentView(screen);
         renderPage();
+        schedulePagesPrebuild();
+    }
+
+    private void schedulePagesPrebuild() {
+        if (pagesPrebuilt) {
+            return;
+        }
+        pagesPrebuilt = true;
+        Handler handler = new Handler(Looper.getMainLooper());
+        int[] pagesToBuild = {PAGE_HISTORY, PAGE_STATS, PAGE_SAVED};
+        for (int i = 0; i < pagesToBuild.length; i++) {
+            final int targetPage = pagesToBuild[i];
+            handler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (isFinishing() || isDestroyed() || showingPin || content == null) {
+                        return;
+                    }
+                    if (page == targetPage || pageCache[targetPage] != null) {
+                        return;
+                    }
+                    switch (targetPage) {
+                        case PAGE_HISTORY:
+                            pageCache[targetPage] = scrollView(buildHistoryPage());
+                            break;
+                        case PAGE_STATS:
+                            pageCache[targetPage] = scrollView(buildStatsPage());
+                            break;
+                        case PAGE_SAVED:
+                            pageCache[targetPage] = scrollView(buildSavedPage());
+                            break;
+                    }
+                }
+            }, 600 + i * 700);
+        }
     }
 
     private void renderPage() {
@@ -668,7 +708,7 @@ public final class MainActivity extends Activity {
         addGap(pageLayout, 8);
         addCriteriaGrid(pageLayout);
 
-        FrequencyProfile profile = buildProfile(activeDraws());
+        FrequencyProfile profile = cachedProfile();
         addManualTicket(pageLayout, profile);
 
         if (!generatedBets.isEmpty()) {
@@ -1140,7 +1180,7 @@ public final class MainActivity extends Activity {
 
         addGap(pageLayout, 10);
         List<Draw> draws = activeDraws();
-        FrequencyProfile profile = buildProfile(draws);
+        FrequencyProfile profile = cachedProfile();
         String latestDate = draws.isEmpty() ? "-" : draws.get(0).date;
         pageLayout.addView(label(draws.size() + " sorteos · últimos " + periodMonths
                 + " meses (último: " + latestDate + ")", 13, MUTED, false));
@@ -1189,7 +1229,7 @@ public final class MainActivity extends Activity {
         addGap(pageLayout, 8);
         pageLayout.addView(label("Base de análisis: " + draws.size() + " sorteos (" + periodMonths + " meses)",
                 13, MUTED, false));
-        FrequencyProfile profile = buildProfile(draws);
+        FrequencyProfile profile = cachedProfile();
         addFrequencySection(pageLayout, "Números más calientes (Top " + HOT_LIMIT_NUMBERS + ")",
                 profile.numberCounts, true, HOT_LIMIT_NUMBERS, false, profile);
         addFrequencySection(pageLayout, "Números más fríos (" + COLD_LIMIT_NUMBERS + " menos frecuentes)",
@@ -1214,7 +1254,7 @@ public final class MainActivity extends Activity {
             return pageLayout;
         }
         List<Draw> draws = activeDraws();
-        FrequencyProfile profile = buildProfile(draws);
+        FrequencyProfile profile = cachedProfile();
         Draw latest = draws.isEmpty() ? null : draws.get(0);
         Set<Integer> latestNumbers = latest != null ? new HashSet<>(latest.numbers) : Collections.<Integer>emptySet();
         Set<Integer> latestStars = latest != null ? new HashSet<>(latest.stars) : Collections.<Integer>emptySet();
@@ -1517,7 +1557,7 @@ public final class MainActivity extends Activity {
             message("No hay sorteos disponibles para calcular frecuencias.");
             return;
         }
-        FrequencyProfile profile = buildProfile(draws);
+        FrequencyProfile profile = cachedProfile();
         generatedBets.clear();
         for (int i = 0; i < betCount; i++) {
             Combination candidate = null;
@@ -1719,6 +1759,7 @@ public final class MainActivity extends Activity {
         int cardBg = temp == TEMP_HOT ? HOT_BG : (temp == TEMP_COLD ? COLD_BG : PANEL);
         int cardStroke = matched ? MATCH_COLOR : (temp == TEMP_NEUTRAL ? BORDER : tempBorderColor(temp));
         cell.setBackground(rounded(cardBg, 12, cardStroke));
+        ballView.setText(String.format(Locale.ROOT, "%02d", value));
         ballView.setBackground(rounded(stars ? GOLD : BLUE, 100,
                 matched ? MATCH_COLOR : tempBorderColor(temp),
                 (matched || temp != TEMP_NEUTRAL) ? 2 : 0));
@@ -1815,6 +1856,9 @@ public final class MainActivity extends Activity {
     }
 
     private List<Draw> activeDraws() {
+        if (!drawsCacheDirty && cachedDraws != null && cachedDrawsPeriod == periodMonths) {
+            return cachedDraws;
+        }
         Map<String, Draw> byDate = new HashMap<>();
         List<Draw> base = periodMonths == 3 ? baseDraws3m : baseDraws6m;
         for (Draw draw : base) {
@@ -1850,7 +1894,23 @@ public final class MainActivity extends Activity {
                 filtered.add(draw);
             }
         }
+        cachedDraws = filtered;
+        cachedDrawsPeriod = periodMonths;
+        cachedProfile = null;
+        drawsCacheDirty = false;
         return filtered;
+    }
+
+    private FrequencyProfile cachedProfile() {
+        if (cachedProfile == null) {
+            cachedProfile = buildProfile(activeDraws());
+        }
+        return cachedProfile;
+    }
+
+    private void invalidateDrawsCache() {
+        drawsCacheDirty = true;
+        cachedProfile = null;
     }
 
     private String subtractMonths(String isoDate, int months) {
@@ -1914,6 +1974,7 @@ public final class MainActivity extends Activity {
 
     private void persistSyncedDraws() {
         persistDrawsToPrefs(SYNCED_DRAWS, syncedDraws);
+        invalidateDrawsCache();
     }
 
     private void readCustomDraws() {
@@ -1923,6 +1984,7 @@ public final class MainActivity extends Activity {
 
     private void persistCustomDraws() {
         persistDrawsToPrefs(CUSTOM_DRAWS, customDraws);
+        invalidateDrawsCache();
     }
 
     private void readDrawsFromPrefs(String key, boolean custom, List<Draw> target, String errorMessage) {
