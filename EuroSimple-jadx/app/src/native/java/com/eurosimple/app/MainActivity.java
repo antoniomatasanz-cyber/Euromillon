@@ -127,6 +127,8 @@ public final class MainActivity extends Activity {
     private TextView manualSelectionInfo;
     private TextView manualSaveButton;
     private LinearLayout manualCombinationPreview;
+    private PreviewSlot[] previewNumberSlots;
+    private PreviewSlot[] previewStarSlots;
     private String generatedMethod = "";
     private String generatedLabel = "";
     private boolean pendingScrollToResults;
@@ -785,37 +787,85 @@ public final class MainActivity extends Activity {
         if (manualCombinationPreview == null) {
             return;
         }
+        if (previewNumberSlots == null || previewNumberSlots.length == 0
+                || previewNumberSlots[0].cell.getParent() != manualCombinationPreview) {
+            buildManualPreviewSlots(profile);
+        }
+        updateManualPreviewRow(previewNumberSlots, manualNumbers, profile);
+        updateManualPreviewRow(previewStarSlots, manualStars, profile);
+    }
+
+    private void buildManualPreviewSlots(FrequencyProfile profile) {
         manualCombinationPreview.removeAllViews();
         manualCombinationPreview.addView(label("Combinación que estás rellenando", 13, GOLD, true));
         addGap(manualCombinationPreview, 4);
-        addManualPreviewRow(manualCombinationPreview, manualNumbers, 5, false, profile);
+        previewNumberSlots = buildManualPreviewRow(manualCombinationPreview, 5, false, profile);
         addGap(manualCombinationPreview, 4);
-        addManualPreviewRow(manualCombinationPreview, manualStars, 2, true, profile);
+        previewStarSlots = buildManualPreviewRow(manualCombinationPreview, 2, true, profile);
     }
 
-    private void addManualPreviewRow(LinearLayout parent, List<Integer> selected, int slots,
-                                    boolean stars, FrequencyProfile profile) {
+    private PreviewSlot[] buildManualPreviewRow(LinearLayout parent, int slots, boolean stars,
+                                                FrequencyProfile profile) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
+        PreviewSlot[] result = new PreviewSlot[slots];
         for (int i = 0; i < slots; i++) {
             LinearLayout.LayoutParams slotParams = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
             if (i > 0) {
                 slotParams.leftMargin = dp(4);
             }
-            if (i < selected.size()) {
-                row.addView(statBallCell(selected.get(i), stars, profile, false), slotParams);
-            } else {
-                TextView emptyBall = label("··", 12, MUTED, true);
-                emptyBall.setGravity(Gravity.CENTER);
-                emptyBall.setBackground(rounded(PANEL, 100, BORDER));
-                FrameLayout emptySlot = new FrameLayout(this);
-                emptySlot.addView(emptyBall, new FrameLayout.LayoutParams(
-                        dp(34), dp(34), Gravity.CENTER));
-                row.addView(emptySlot, slotParams);
-            }
+            PreviewSlot slot = buildPreviewSlot(stars, profile);
+            row.addView(slot.holder, slotParams);
+            result[i] = slot;
         }
         parent.addView(row, matchWrap());
+        return result;
+    }
+
+    private PreviewSlot buildPreviewSlot(boolean stars, FrequencyProfile profile) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(dp(2), dp(5), dp(2), dp(5));
+        int ballSize = stars ? dp(36) : dp(34);
+        TextView ballView = ball(1, stars, 0, 0);
+        cell.addView(ballView, new LinearLayout.LayoutParams(ballSize, ballSize));
+        TextView tag = label("", 9, MUTED, true);
+        tag.setSingleLine(true);
+        tag.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tagParams = matchWrap();
+        tagParams.topMargin = dp(5);
+        cell.addView(tag, tagParams);
+        TextView freq = label("", 10, WHITE, false);
+        freq.setGravity(Gravity.CENTER);
+        cell.addView(freq, matchWrap());
+        TextView emptyBall = label("··", 12, MUTED, true);
+        emptyBall.setGravity(Gravity.CENTER);
+        emptyBall.setBackground(rounded(PANEL, 100, BORDER));
+        FrameLayout holder = new FrameLayout(this);
+        holder.addView(emptyBall, new FrameLayout.LayoutParams(
+                dp(34), dp(34), Gravity.CENTER));
+        holder.addView(cell, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        applyStatCell(cell, ballView, tag, freq, 0, stars, profile, false);
+        return new PreviewSlot(holder, cell, ballView, tag, freq, emptyBall, stars);
+    }
+
+    private void updateManualPreviewRow(PreviewSlot[] slots, List<Integer> selected,
+                                        FrequencyProfile profile) {
+        for (int i = 0; i < slots.length; i++) {
+            PreviewSlot slot = slots[i];
+            if (i < selected.size()) {
+                slot.empty.setVisibility(View.GONE);
+                slot.cell.setVisibility(View.VISIBLE);
+                applyStatCell(slot.cell, slot.ball, slot.tag, slot.freq,
+                        selected.get(i), slot.stars, profile, false);
+            } else {
+                slot.cell.setVisibility(View.GONE);
+                slot.empty.setVisibility(View.VISIBLE);
+            }
+        }
     }
 
     private void addManualBallGrid(LinearLayout parent, final boolean stars, int columns,
@@ -920,6 +970,11 @@ public final class MainActivity extends Activity {
         }
         boolean selected = (stars ? manualStars : manualNumbers).contains(value);
         int temperature = temperatureOf(value, stars, profile);
+        int state = (selected ? 4 : 0) + (temperature + 1);
+        if (Integer.valueOf(state).equals(choice.getTag())) {
+            return;
+        }
+        choice.setTag(state);
         int border = tempBorderColor(temperature);
         choice.setBackground(rounded(selected ? MATCH_COLOR : (stars ? GOLD : BLUE), 100,
                 border, selected ? 3 : (temperature == TEMP_NEUTRAL ? 0 : 2)));
@@ -1550,35 +1605,41 @@ public final class MainActivity extends Activity {
 
     private LinearLayout statBallCell(int value, boolean stars, FrequencyProfile profile,
                                       boolean matched) {
-        int temp = temperatureOf(value, stars, profile);
-        int count = stars ? profile.starCounts[value] : profile.numberCounts[value];
-
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
         cell.setPadding(dp(2), dp(5), dp(2), dp(5));
-        int cardBg = temp == TEMP_HOT ? HOT_BG : (temp == TEMP_COLD ? COLD_BG : PANEL);
-        int cardStroke = matched ? MATCH_COLOR : (temp == TEMP_NEUTRAL ? BORDER : tempBorderColor(temp));
-        cell.setBackground(rounded(cardBg, 12, cardStroke));
-
         int ballSize = stars ? dp(36) : dp(34);
-        TextView ballView = ball(value, stars, matched ? MATCH_COLOR : tempBorderColor(temp),
-                (matched || temp != TEMP_NEUTRAL) ? 2 : 0);
+        TextView ballView = ball(value, stars, 0, 0);
         cell.addView(ballView, new LinearLayout.LayoutParams(ballSize, ballSize));
-
-        String tagText = temp == TEMP_HOT ? "Caliente" : (temp == TEMP_COLD ? "Frío" : "Medio");
-        int tagColor = temp == TEMP_HOT ? HOT_COLOR : (temp == TEMP_COLD ? COLD_COLOR : MUTED);
-        TextView tag = label(tagText, 9, tagColor, true);
+        TextView tag = label("", 9, MUTED, true);
         tag.setSingleLine(true);
         tag.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tagParams = matchWrap();
         tagParams.topMargin = dp(5);
         cell.addView(tag, tagParams);
-
-        TextView freq = label(count + "x", 10, WHITE, false);
+        TextView freq = label("", 10, WHITE, false);
         freq.setGravity(Gravity.CENTER);
         cell.addView(freq, matchWrap());
+        applyStatCell(cell, ballView, tag, freq, value, stars, profile, matched);
         return cell;
+    }
+
+    private void applyStatCell(LinearLayout cell, TextView ballView, TextView tag, TextView freq,
+                               int value, boolean stars, FrequencyProfile profile, boolean matched) {
+        int temp = temperatureOf(value, stars, profile);
+        int count = stars ? profile.starCounts[value] : profile.numberCounts[value];
+        int cardBg = temp == TEMP_HOT ? HOT_BG : (temp == TEMP_COLD ? COLD_BG : PANEL);
+        int cardStroke = matched ? MATCH_COLOR : (temp == TEMP_NEUTRAL ? BORDER : tempBorderColor(temp));
+        cell.setBackground(rounded(cardBg, 12, cardStroke));
+        ballView.setBackground(rounded(stars ? GOLD : BLUE, 100,
+                matched ? MATCH_COLOR : tempBorderColor(temp),
+                (matched || temp != TEMP_NEUTRAL) ? 2 : 0));
+        String tagText = temp == TEMP_HOT ? "Caliente" : (temp == TEMP_COLD ? "Frío" : "Medio");
+        int tagColor = temp == TEMP_HOT ? HOT_COLOR : (temp == TEMP_COLD ? COLD_COLOR : MUTED);
+        tag.setText(tagText);
+        tag.setTextColor(tagColor);
+        freq.setText(count + "x");
     }
 
     private int tempBorderColor(int temp) {
@@ -2260,6 +2321,27 @@ public final class MainActivity extends Activity {
 
     private void message(String value) {
         Toast.makeText(this, value, Toast.LENGTH_SHORT).show();
+    }
+
+    private static final class PreviewSlot {
+        final FrameLayout holder;
+        final LinearLayout cell;
+        final TextView ball;
+        final TextView tag;
+        final TextView freq;
+        final TextView empty;
+        final boolean stars;
+
+        PreviewSlot(FrameLayout holder, LinearLayout cell, TextView ball, TextView tag,
+                    TextView freq, TextView empty, boolean stars) {
+            this.holder = holder;
+            this.cell = cell;
+            this.ball = ball;
+            this.tag = tag;
+            this.freq = freq;
+            this.empty = empty;
+            this.stars = stars;
+        }
     }
 
     private static final class Draw {
