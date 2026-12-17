@@ -134,6 +134,7 @@ public final class MainActivity extends Activity {
     private boolean pendingScrollToResults;
     private boolean syncing;
     private boolean startupSyncTriggered;
+    private boolean presentationShown;
     private boolean authenticated;
     private boolean showingPin;
     private boolean requireUnlockOnResume;
@@ -428,11 +429,97 @@ public final class MainActivity extends Activity {
         showingPin = false;
         authenticated = true;
         requireUnlockOnResume = false;
-        renderMain();
+        if (!presentationShown) {
+            presentationShown = true;
+            showGamePresentation();
+        } else {
+            renderMain();
+        }
         if (!startupSyncTriggered) {
             startupSyncTriggered = true;
             syncDraws(true);
         }
+    }
+
+    private void showGamePresentation() {
+        int goldDark = Color.rgb(191, 144, 0);
+        int cardBg = Color.rgb(246, 248, 252);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.WHITE);
+        root.setFitsSystemWindows(true);
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setGravity(Gravity.CENTER_HORIZONTAL);
+        layout.setPadding(dp(24), dp(28), dp(24), dp(24));
+
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(getApplicationInfo().icon);
+        layout.addView(logo, new LinearLayout.LayoutParams(dp(92), dp(92)));
+
+        TextView title = label("Bienvenido a EuroMillón", 24, NAVY, true);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleParams = matchWrap();
+        titleParams.topMargin = dp(14);
+        layout.addView(title, titleParams);
+
+        TextView subtitle = label("El juego de Loterías y Apuestas del Estado", 14, goldDark, true);
+        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subtitleParams = matchWrap();
+        subtitleParams.topMargin = dp(4);
+        layout.addView(subtitle, subtitleParams);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(rounded(cardBg, 14, BORDER));
+        LinearLayout.LayoutParams cardParams = matchWrap();
+        cardParams.topMargin = dp(18);
+        layout.addView(card, cardParams);
+
+        card.addView(label("¿Cómo se juega?", 16, NAVY, true));
+        addGap(card, 6);
+        card.addView(label("Elige 5 números del 1 al 50 y 2 estrellas del 1 al 12. "
+                + "Los sorteos se celebran martes y viernes.", 13, NAVY, false));
+        addGap(card, 12);
+        card.addView(label("Tu app, paso a paso", 16, NAVY, true));
+        addGap(card, 6);
+        String[] features = {
+                "Genera combinaciones por criterios: calientes, frías, mixta 80/20 o aleatoria.",
+                "Rellena tu boleto manual tocando bolas con su temperatura y frecuencia.",
+                "Sincroniza los sorteos oficiales y consulta el historial de 3 o 6 meses.",
+                "Guarda tus combinaciones y comprueba tus aciertos frente al último sorteo."
+        };
+        for (String feature : features) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            TextView dot = label("•  ", 13, goldDark, true);
+            row.addView(dot, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            TextView text = label(feature, 13, NAVY, false);
+            row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout.LayoutParams rowParams = matchWrap();
+            rowParams.topMargin = dp(4);
+            card.addView(row, rowParams);
+        }
+        addGap(card, 10);
+        card.addView(label("Las frecuencias describen el pasado y no predicen resultados futuros. "
+                + "Juega con responsabilidad.", 11, MUTED, false));
+
+        TextView start = actionButton("Comenzar", true, null);
+        LinearLayout.LayoutParams startParams = matchWrap();
+        startParams.topMargin = dp(20);
+        layout.addView(start, startParams);
+        start.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                renderMain();
+            }
+        });
+
+        root.addView(scrollView(layout), matchWrap());
+        setContentView(root);
     }
 
     private void renderMain() {

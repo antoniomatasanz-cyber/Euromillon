@@ -3,11 +3,21 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#0d47a1" android:pathData="M0,0h108v108h-108z" />
-    <path android:fillColor="#fff8e1" android:pathData="M54,15 L58,25.5 L69,26.3 L60.5,33.5 L63.2,44 L54,38 L44.8,44 L47.5,33.5 L39,26.3 L50,25.5 Z" />
-    <path android:fillColor="#42a5f5" android:pathData="M25,52m-13,0a13,13 0,1 1,26 0a13,13 0,1 1,-26 0" />
-    <path android:fillColor="#64b5f6" android:pathData="M54,52m-13,0a13,13 0,1 1,26 0a13,13 0,1 1,-26 0" />
-    <path android:fillColor="#90caf9" android:pathData="M83,52m-13,0a13,13 0,1 1,26 0a13,13 0,1 1,-26 0" />
-    <path android:fillColor="#ffca28" android:pathData="M39,80m-13,0a13,13 0,1 1,26 0a13,13 0,1 1,-26 0" />
-    <path android:fillColor="#ffd54f" android:pathData="M69,80m-13,0a13,13 0,1 1,26 0a13,13 0,1 1,-26 0" />
+    <path android:fillColor="#ffffff" android:pathData="M0,0h108v108h-108z" />
+    <group android:translateX="30" android:translateY="30" android:scaleX="0.30" android:scaleY="0.30">
+        <path android:fillColor="#f5b400" android:pathData="M0,-20 L4.7,-6.47 L19.02,-6.18 L7.61,2.47 L11.76,16.18 L0,8 L-11.76,16.18 L-7.61,2.47 L-19.02,-6.18 L-4.7,-6.47 Z" />
+    </group>
+    <group android:translateX="54" android:translateY="20" android:scaleX="0.38" android:scaleY="0.38">
+        <path android:fillColor="#f5b400" android:pathData="M0,-20 L4.7,-6.47 L19.02,-6.18 L7.61,2.47 L11.76,16.18 L0,8 L-11.76,16.18 L-7.61,2.47 L-19.02,-6.18 L-4.7,-6.47 Z" />
+    </group>
+    <group android:translateX="78" android:translateY="30" android:scaleX="0.30" android:scaleY="0.30">
+        <path android:fillColor="#f5b400" android:pathData="M0,-20 L4.7,-6.47 L19.02,-6.18 L7.61,2.47 L11.76,16.18 L0,8 L-11.76,16.18 L-7.61,2.47 L-19.02,-6.18 L-4.7,-6.47 Z" />
+    </group>
+    <path android:fillColor="#0d47a1" android:pathData="M54,66m-26,0a26,26 0,1 1,52 0a26,26 0,1 1,-52 0" />
+    <path android:fillColor="#1565c0" android:pathData="M54,66m-20.5,0a20.5,20.5 0,1 1,41 0a20.5,20.5 0,1 1,-41 0" />
+    <group android:translateX="54" android:translateY="66" android:scaleX="0.82" android:scaleY="0.82">
+        <path android:fillColor="#ffc928" android:pathData="M0,-20 L4.7,-6.47 L19.02,-6.18 L7.61,2.47 L11.76,16.18 L0,8 L-11.76,16.18 L-7.61,2.47 L-19.02,-6.18 L-4.7,-6.47 Z" />
+    </group>
+    <path android:fillColor="#f5b400" android:pathData="M28,88m-7,0a7,7 0,1 1,14 0a7,7 0,1 1,-14 0" />
+    <path android:fillColor="#0d47a1" android:pathData="M80,88m-7,0a7,7 0,1 1,14 0a7,7 0,1 1,-14 0" />
 </vector>
