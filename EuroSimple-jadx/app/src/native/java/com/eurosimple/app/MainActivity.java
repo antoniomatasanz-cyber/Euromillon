@@ -100,9 +100,10 @@ public final class MainActivity extends Activity {
     private static final int DANGER_COLOR = Color.rgb(220, 76, 100);
 
     private static final int PAGE_GENERATE = 0;
-    private static final int PAGE_HISTORY = 1;
-    private static final int PAGE_STATS = 2;
-    private static final int PAGE_SAVED = 3;
+    private static final int PAGE_BOLETO = 1;
+    private static final int PAGE_HISTORY = 2;
+    private static final int PAGE_STATS = 3;
+    private static final int PAGE_SAVED = 4;
 
     private static final int TEMP_COLD = -1;
     private static final int TEMP_NEUTRAL = 0;
@@ -121,7 +122,7 @@ public final class MainActivity extends Activity {
     private boolean pagesPrebuilt;
     private FrameLayout content;
     private LinearLayout navigation;
-    private final View[] pageCache = new View[4];
+    private final View[] pageCache = new View[5];
     private int page = PAGE_GENERATE;
     private int periodMonths = 6;
     private int betCount = 1;
@@ -580,7 +581,7 @@ public final class MainActivity extends Activity {
         }
         pagesPrebuilt = true;
         Handler handler = new Handler(Looper.getMainLooper());
-        int[] pagesToBuild = {PAGE_HISTORY, PAGE_STATS, PAGE_SAVED};
+        int[] pagesToBuild = {PAGE_BOLETO, PAGE_HISTORY, PAGE_STATS, PAGE_SAVED};
         for (int i = 0; i < pagesToBuild.length; i++) {
             final int targetPage = pagesToBuild[i];
             handler.postDelayed(new Runnable() {
@@ -593,6 +594,9 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     switch (targetPage) {
+                        case PAGE_BOLETO:
+                            pageCache[targetPage] = scrollView(buildBoletoPage());
+                            break;
                         case PAGE_HISTORY:
                             pageCache[targetPage] = scrollView(buildHistoryPage());
                             break;
@@ -648,6 +652,9 @@ public final class MainActivity extends Activity {
                         }
                     }
                     break;
+                case PAGE_BOLETO:
+                    pageView = scrollView(buildBoletoPage());
+                    break;
                 case PAGE_HISTORY:
                     pageView = scrollView(buildHistoryPage());
                     break;
@@ -675,7 +682,7 @@ public final class MainActivity extends Activity {
             });
         }
 
-        String[] names = {"Generar", "Historial", "Estadísticas", "Guardadas"};
+        String[] names = {"Generar", "Boleto", "Historial", "Estadísticas", "Guardadas"};
         for (int i = 0; i < names.length; i++) {
             final int selected = i;
             TextView tab = label(names[i], 11, page == i ? GOLD : MUTED, page == i);
@@ -709,7 +716,6 @@ public final class MainActivity extends Activity {
         addCriteriaGrid(pageLayout);
 
         FrequencyProfile profile = cachedProfile();
-        addManualTicket(pageLayout, profile);
 
         if (!generatedBets.isEmpty()) {
             addGap(pageLayout, 16);
@@ -817,6 +823,16 @@ public final class MainActivity extends Activity {
             });
         }
         addGap(pageLayout, 12);
+        pageLayout.addView(label("Las frecuencias describen sorteos pasados (" + activeDraws().size()
+                + " sorteos en " + periodMonths + " meses) y no predicen resultados futuros.", 12, MUTED, false));
+        return pageLayout;
+    }
+
+    private LinearLayout buildBoletoPage() {
+        LinearLayout pageLayout = pageLayout();
+        FrequencyProfile profile = cachedProfile();
+        addManualTicket(pageLayout, profile);
+        addGap(pageLayout, 8);
         pageLayout.addView(label("Las frecuencias describen sorteos pasados (" + activeDraws().size()
                 + " sorteos en " + periodMonths + " meses) y no predicen resultados futuros.", 12, MUTED, false));
         return pageLayout;
@@ -1102,10 +1118,24 @@ public final class MainActivity extends Activity {
             return;
         }
         choice.setTag(state);
-        int border = tempBorderColor(temperature);
-        choice.setBackground(rounded(selected ? MATCH_COLOR : (stars ? GOLD : BLUE), 100,
-                border, selected ? 3 : (temperature == TEMP_NEUTRAL ? 0 : 2)));
-        choice.setTextColor(stars && !selected ? NAVY : WHITE);
+        int fill;
+        int textColor;
+        if (selected) {
+            fill = MATCH_COLOR;
+            textColor = WHITE;
+        } else if (temperature == TEMP_HOT) {
+            fill = HOT_COLOR;
+            textColor = WHITE;
+        } else if (temperature == TEMP_COLD) {
+            fill = COLD_COLOR;
+            textColor = NAVY;
+        } else {
+            fill = stars ? GOLD : BLUE;
+            textColor = stars ? NAVY : WHITE;
+        }
+        int border = selected ? tempBorderColor(temperature) : 0;
+        choice.setBackground(rounded(fill, 100, border, selected ? 3 : 0));
+        choice.setTextColor(textColor);
         choice.setContentDescription(manualBallDescription(value, stars, profile)
                 + (selected ? ", seleccionada" : ", no seleccionada"));
         choice.setSelected(selected);
