@@ -67,6 +67,9 @@ public final class MainActivity extends Activity {
     private static final String PREFS = "euromillon_local";
     private static final String PIN_SALT = "pin_salt";
     private static final String PIN_HASH = "pin_hash";
+    private static final String PIN_ITERATIONS = "pin_iterations";
+    private static final int PIN_HASH_ITERATIONS = 10000;
+    private static final int PIN_HASH_ITERATIONS_LEGACY = 120000;
     private static final String PIN_ENABLED = "pin_enabled";
     private static final String SAVED_COMBINATIONS = "saved_combinations";
     private static final String CUSTOM_DRAWS = "custom_draws";
@@ -610,7 +613,7 @@ public final class MainActivity extends Activity {
                             break;
                     }
                 }
-            }, 600 + i * 700);
+            }, 1000 + i * 800);
         }
     }
 
@@ -2385,10 +2388,11 @@ public final class MainActivity extends Activity {
     private void storePin(String pin) {
         byte[] salt = new byte[16];
         new SecureRandom().nextBytes(salt);
-        byte[] hash = derivePinHash(pin, salt);
+        byte[] hash = derivePinHash(pin, salt, PIN_HASH_ITERATIONS);
         boolean stored = preferences.edit()
                 .putString(PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
                 .putString(PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
+                .putInt(PIN_ITERATIONS, PIN_HASH_ITERATIONS)
                 .commit();
         if (!stored) {
             throw new IllegalStateException("No se pudo guardar el PIN.");
@@ -2401,11 +2405,16 @@ public final class MainActivity extends Activity {
         }
         byte[] salt = Base64.decode(preferences.getString(PIN_SALT, ""), Base64.NO_WRAP);
         byte[] expected = Base64.decode(preferences.getString(PIN_HASH, ""), Base64.NO_WRAP);
-        return MessageDigest.isEqual(expected, derivePinHash(pin, salt));
+        int iterations = preferences.getInt(PIN_ITERATIONS, PIN_HASH_ITERATIONS_LEGACY);
+        boolean valid = MessageDigest.isEqual(expected, derivePinHash(pin, salt, iterations));
+        if (valid && iterations != PIN_HASH_ITERATIONS) {
+            storePin(pin);
+        }
+        return valid;
     }
 
-    private byte[] derivePinHash(String pin, byte[] salt) {
-        PBEKeySpec spec = new PBEKeySpec(pin.toCharArray(), salt, 120000, 256);
+    private byte[] derivePinHash(String pin, byte[] salt, int iterations) {
+        PBEKeySpec spec = new PBEKeySpec(pin.toCharArray(), salt, iterations, 256);
         try {
             return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).getEncoded();
         } catch (GeneralSecurityException exception) {
