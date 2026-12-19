@@ -130,7 +130,9 @@ public final class MainActivity extends Activity {
     private final List<Integer> manualNumbers = new ArrayList<>();
     private final List<Integer> manualStars = new ArrayList<>();
     private final Map<String, TextView> manualBallViews = new HashMap<>();
+    private final Map<String, LinearLayout> manualBallCells = new HashMap<>();
     private TextView manualSelectionInfo;
+    private TextView manualPreviewSummary;
     private TextView manualSaveButton;
     private LinearLayout manualCombinationPreview;
     private PreviewSlot[] previewNumberSlots;
@@ -167,7 +169,7 @@ public final class MainActivity extends Activity {
                     showPinScreen(!hasPin());
                 }
             }
-        }, 700);
+        }, 250);
     }
 
     @Override
@@ -830,6 +832,8 @@ public final class MainActivity extends Activity {
 
     private LinearLayout buildBoletoPage() {
         LinearLayout pageLayout = pageLayout();
+        pageLayout.addView(label("Boleto manual", 22, WHITE, true));
+        pageLayout.addView(label("Toca las bolas para elegir 5 números y 2 estrellas.", 13, MUTED, false));
         FrequencyProfile profile = cachedProfile();
         addManualTicket(pageLayout, profile);
         addGap(pageLayout, 8);
@@ -839,25 +843,31 @@ public final class MainActivity extends Activity {
     }
 
     private void addManualTicket(LinearLayout parent, final FrequencyProfile profile) {
-        addGap(parent, 10);
+        addGap(parent, 6);
         LinearLayout ticket = section(parent);
-        ticket.setBackground(rounded(PANEL_ALT, 16, BORDER));
-        ticket.addView(label("Boleto manual", 18, WHITE, true));
-        addGap(ticket, 4);
-        ticket.addView(label("Toca las bolas para elegir 5 números y 2 estrellas.", 13, MUTED, false));
-        addGap(ticket, 6);
+        GradientDrawable ticketBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.rgb(26, 48, 86), PANEL_ALT});
+        ticketBg.setCornerRadius(dp(16));
+        ticket.setBackground(ticketBg);
         addTemperatureLegend(ticket);
-        addGap(ticket, 6);
+        addGap(ticket, 8);
         manualSelectionInfo = label("Números: " + manualNumbers.size() + "/5   ·   Estrellas: "
-                + manualStars.size() + "/2", 14, GOLD, true);
-        ticket.addView(manualSelectionInfo, matchWrap());
+                + manualStars.size() + "/2", 13, NAVY, true);
+        manualSelectionInfo.setGravity(Gravity.CENTER);
+        manualSelectionInfo.setPadding(dp(14), dp(6), dp(14), dp(6));
+        manualSelectionInfo.setBackground(rounded(GOLD, 100, 0));
+        FrameLayout infoWrap = new FrameLayout(this);
+        infoWrap.addView(manualSelectionInfo, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        ticket.addView(infoWrap, matchWrap());
         manualBallViews.clear();
+        manualBallCells.clear();
 
-        addGap(ticket, 6);
-        ticket.addView(label("Números", 14, WHITE, true));
+        addGap(ticket, 10);
+        addTicketSectionTitle(ticket, "Números");
         addManualBallGrid(ticket, false, 5, profile);
-        addGap(ticket, 6);
-        ticket.addView(label("Estrellas", 14, WHITE, true));
+        addGap(ticket, 8);
+        addTicketSectionTitle(ticket, "Estrellas de la suerte");
         addManualBallGrid(ticket, true, 6, profile);
 
         addGap(ticket, 8);
@@ -936,6 +946,10 @@ public final class MainActivity extends Activity {
         }
         updateManualPreviewRow(previewNumberSlots, manualNumbers, profile);
         updateManualPreviewRow(previewStarSlots, manualStars, profile);
+        if (manualPreviewSummary != null) {
+            manualPreviewSummary.setText(buildTemperatureSummary(
+                    new Combination(manualNumbers, manualStars), profile));
+        }
     }
 
     private void buildManualPreviewSlots(FrequencyProfile profile) {
@@ -945,6 +959,10 @@ public final class MainActivity extends Activity {
         previewNumberSlots = buildManualPreviewRow(manualCombinationPreview, 5, false, profile);
         addGap(manualCombinationPreview, 4);
         previewStarSlots = buildManualPreviewRow(manualCombinationPreview, 2, true, profile);
+        addGap(manualCombinationPreview, 6);
+        manualPreviewSummary = label("", 11, GOLD, true);
+        manualPreviewSummary.setGravity(Gravity.CENTER);
+        manualCombinationPreview.addView(manualPreviewSummary, matchWrap());
     }
 
     private PreviewSlot[] buildManualPreviewRow(LinearLayout parent, int slots, boolean stars,
@@ -1011,6 +1029,20 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void addTicketSectionTitle(LinearLayout parent, String title) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        View bar = new View(this);
+        bar.setBackground(rounded(GOLD, 2, 0));
+        row.addView(bar, new LinearLayout.LayoutParams(dp(4), dp(16)));
+        TextView text = label(title, 14, WHITE, true);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        textParams.leftMargin = dp(8);
+        row.addView(text, textParams);
+        parent.addView(row, matchWrap());
+    }
+
     private void addManualBallGrid(LinearLayout parent, final boolean stars, int columns,
                                    final FrequencyProfile profile) {
         int max = stars ? 12 : 50;
@@ -1024,7 +1056,8 @@ public final class MainActivity extends Activity {
                     LinearLayout cell = new LinearLayout(this);
                     cell.setOrientation(LinearLayout.VERTICAL);
                     cell.setGravity(Gravity.CENTER);
-                    cell.setPadding(0, dp(2), 0, dp(2));
+                    cell.setPadding(dp(2), dp(5), dp(2), dp(5));
+                    cell.setBackground(rounded(PANEL, 12, BORDER));
                     TextView choice = ball(value, stars, tempBorderColor(temperatureOf(value, stars, profile)),
                             temperatureOf(value, stars, profile) == TEMP_NEUTRAL ? 0 : 2);
                     choice.setTextSize(12);
@@ -1052,6 +1085,7 @@ public final class MainActivity extends Activity {
                     row.addView(cell, new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 1));
                     manualBallViews.put(manualBallKey(value, stars), choice);
+                    manualBallCells.put(manualBallKey(value, stars), cell);
                     updateManualBallStyle(value, stars, profile);
                 } else {
                     row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
@@ -1118,6 +1152,11 @@ public final class MainActivity extends Activity {
             return;
         }
         choice.setTag(state);
+        LinearLayout cellView = manualBallCells.get(manualBallKey(value, stars));
+        if (cellView != null) {
+            cellView.setBackground(rounded(selected ? Color.argb(46, 52, 211, 153) : PANEL, 12,
+                    selected ? MATCH_COLOR : BORDER));
+        }
         int fill;
         int textColor;
         if (selected) {
