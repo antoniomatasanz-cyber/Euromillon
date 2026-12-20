@@ -1340,6 +1340,9 @@ public final class MainActivity extends FragmentActivity {
                 listed++;
                 addDrawHitsLine(card, item, draw);
             }
+            if (listed == 0) {
+                card.addView(label("Sin sorteos posteriores todavía.", 12, MUTED, false));
+            }
         }
         return pageLayout;
     }
