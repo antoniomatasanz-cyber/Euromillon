@@ -1,6 +1,5 @@
 package com.eurosimple.app;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -11,17 +10,18 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.fragment.app.FragmentActivity;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
-import android.text.InputFilter;
 import android.text.InputType;
-import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -45,10 +45,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
 import java.security.KeyStore;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -68,20 +65,13 @@ import java.util.concurrent.Executor;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
 
-public final class MainActivity extends Activity {
+public final class MainActivity extends FragmentActivity {
     private static final String APP_VERSION = "v1.3";
     private static final String PREFS = "euromillon_local";
     private static final String BIOMETRIC_ENABLED = "biometric_enabled";
     private static final String KEYSTORE_TYPE = "AndroidKeyStore";
     private static final String KEY_ALIAS = "euromillon_unlock";
-    private static final String PIN_SALT = "pin_salt";
-    private static final String PIN_HASH = "pin_hash";
-    private static final String PIN_ITERATIONS = "pin_iterations";
-    private static final int PIN_HASH_ITERATIONS = 10000;
-    private static final int PIN_HASH_ITERATIONS_LEGACY = 120000;
     private static final String SAVED_COMBINATIONS = "saved_combinations";
     private static final String CUSTOM_DRAWS = "custom_draws";
     private static final String SYNCED_DRAWS = "synced_draws";
@@ -133,7 +123,6 @@ public final class MainActivity extends Activity {
     private FrequencyProfile cachedProfile;
     private int cachedDrawsPeriod = -1;
     private boolean drawsCacheDirty = true;
-    private boolean pagesPrebuilt;
     private FrameLayout content;
     private LinearLayout navigation;
     private final View[] pageCache = new View[5];
@@ -193,13 +182,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        if (requireUnlockOnResume && authenticated && isBiometricLockEnabled()) {
+        if (requireUnlockOnResume && authenticated && isBiometricLockEnabled() && canUseBiometric()) {
             requireUnlockOnResume = false;
-            if (canUseBiometric()) {
-                showBiometricLockScreen();
-            } else {
-                showPinLockScreen();
-            }
+            showBiometricLockScreen();
+        } else {
+            requireUnlockOnResume = false;
         }
     }
 
@@ -208,12 +195,10 @@ public final class MainActivity extends Activity {
         if (!preferences.contains(BIOMETRIC_ENABLED) && legacyPin) {
             setBiometricLockEnabled(true);
         }
-        if (!isBiometricLockEnabled()) {
-            enterMainApp();
-        } else if (canUseBiometric()) {
+        if (isBiometricLockEnabled() && canUseBiometric()) {
             showBiometricLockScreen();
         } else {
-            showPinLockScreen();
+            enterMainApp();
         }
     }
 
@@ -250,40 +235,10 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canUseBiometric() {
-        if (Build.VERSION.SDK_INT < 28
-                || !getPackageManager().hasSystemFeature("android.hardware.fingerprint")) {
-            return false;
-        }
         try {
-            Class<?> managerClass = Class.forName("android.hardware.biometrics.BiometricManager");
-            Object manager = managerClass.getMethod("from", Context.class).invoke(null, this);
-            Object result = managerClass.getMethod("canAuthenticate").invoke(manager);
-            return Integer.valueOf(0).equals(result);
-        } catch (NoSuchMethodException | ClassNotFoundException exception) {
-            try {
-                newBiometricPrompt(new Executor() {
-                    @Override
-                    public void execute(Runnable runnable) {
-                        runOnUiThread(runnable);
-                    }
-                }, new BiometricPrompt.AuthenticationCallback() {
-                    @Override
-                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-                    }
-
-                    @Override
-                    public void onAuthenticationError(int errorCode, CharSequence errString) {
-                    }
-
-                    @Override
-                    public void onAuthenticationFailed() {
-                    }
-                });
-                return true;
-            } catch (Exception inner) {
-                return false;
-            }
-        } catch (Exception exception) {
+            return Build.VERSION.SDK_INT >= 23
+                    && BiometricManager.from(this).canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (Throwable throwable) {
             return false;
         }
     }
@@ -357,219 +312,75 @@ public final class MainActivity extends Activity {
         startBiometricPrompt(status);
     }
 
-    private boolean hasPin() {
-        return preferences.contains(PIN_HASH);
-    }
 
-    private void storePin(String pin) {
-        byte[] salt = new byte[16];
-        new SecureRandom().nextBytes(salt);
-        byte[] hash = derivePinHash(pin, salt, PIN_HASH_ITERATIONS);
-        if (!preferences.edit()
-                .putString(PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
-                .putString(PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
-                .putInt(PIN_ITERATIONS, PIN_HASH_ITERATIONS)
-                .commit()) {
-            throw new IllegalStateException("No se pudo guardar el PIN.");
-        }
-    }
 
-    private boolean verifyPin(String pin) {
-        if (!hasPin()) {
-            return false;
-        }
-        byte[] salt = Base64.decode(preferences.getString(PIN_SALT, ""), Base64.NO_WRAP);
-        byte[] expected = Base64.decode(preferences.getString(PIN_HASH, ""), Base64.NO_WRAP);
-        int iterations = preferences.getInt(PIN_ITERATIONS, PIN_HASH_ITERATIONS_LEGACY);
-        boolean valid = MessageDigest.isEqual(expected, derivePinHash(pin, salt, iterations));
-        if (valid && iterations != PIN_HASH_ITERATIONS) {
-            storePin(pin);
-        }
-        return valid;
-    }
 
-    private byte[] derivePinHash(String pin, byte[] salt, int iterations) {
-        PBEKeySpec spec = new PBEKeySpec(pin.toCharArray(), salt, iterations, 256);
-        try {
-            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).getEncoded();
-        } catch (GeneralSecurityException exception) {
-            throw new IllegalStateException("No se pudo verificar el PIN.", exception);
-        } finally {
-            spec.clearPassword();
-        }
-    }
 
-    private EditText pinField(String hint) {
-        EditText field = new EditText(this);
-        field.setHint(hint);
-        field.setHintTextColor(MUTED);
-        field.setTextColor(WHITE);
-        field.setGravity(Gravity.CENTER);
-        field.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        field.setSingleLine(true);
-        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
-        field.setPadding(dp(14), dp(8), dp(14), dp(8));
-        field.setBackground(rounded(PANEL, 12, BORDER));
-        return field;
-    }
 
-    private void showPinLockScreen() {
-        showingPin = true;
-        final boolean setup = !hasPin();
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER);
-        layout.setPadding(dp(28), dp(24), dp(28), dp(24));
-        layout.setBackgroundColor(NAVY);
-
-        TextView title = label(setup ? "Crea tu PIN de respaldo" : "Introduce tu PIN", 26, WHITE, true);
-        title.setGravity(Gravity.CENTER);
-        layout.addView(title, matchWrap());
-        TextView hint = label(setup
-                ? "Tu dispositivo no permite huella. Elige un PIN de 4 a 8 cifras para desbloquear."
-                : "Desbloquea con tu PIN de respaldo.", 14, MUTED, false);
-        hint.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams hintParams = matchWrap();
-        hintParams.topMargin = dp(10);
-        hintParams.bottomMargin = dp(22);
-        layout.addView(hint, hintParams);
-
-        final EditText pin = pinField("PIN");
-        layout.addView(pin, matchWrap());
-        final EditText confirmation;
-        if (setup) {
-            confirmation = pinField("Repite el PIN");
-            LinearLayout.LayoutParams confirmParams = matchWrap();
-            confirmParams.topMargin = dp(12);
-            layout.addView(confirmation, confirmParams);
-        } else {
-            confirmation = null;
-        }
-
-        TextView enter = actionButton(setup ? "Guardar PIN y entrar" : "Entrar", true, null);
-        LinearLayout.LayoutParams enterParams = matchWrap();
-        enterParams.topMargin = dp(16);
-        layout.addView(enter, enterParams);
-        enter.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                String value = pin.getText().toString();
-                if (setup) {
-                    if (!value.matches("[0-9]{4,8}")) {
-                        message("El PIN debe tener entre 4 y 8 cifras.");
-                    } else if (!value.equals(confirmation.getText().toString())) {
-                        confirmation.setError("Los PIN no coinciden");
-                    } else {
-                        storePin(value);
-                        setBiometricLockEnabled(true);
-                        enterMainApp();
-                    }
-                } else if (verifyPin(value)) {
-                    enterMainApp();
-                } else {
-                    pin.setText("");
-                    pin.setError("PIN incorrecto");
-                }
-            }
-        });
-
-        setContentView(layout);
-    }
 
     private void startBiometricPrompt(final TextView status) {
         if (!canUseBiometric()) {
-            status.setText("El desbloqueo con huella no está disponible en este dispositivo.");
+            status.setText("Tu dispositivo no tiene huella dactilar configurada.");
             return;
         }
         final BiometricPrompt.CryptoObject cryptoObject;
         try {
-            cryptoObject = createBiometricCryptoObject();
+            cryptoObject = new BiometricPrompt.CryptoObject(createBiometricCipher());
         } catch (Exception exception) {
             status.setText("No se pudo preparar la huella. Inténtalo de nuevo.");
             return;
         }
+        Executor executor = new Executor() {
+            @Override
+            public void execute(Runnable runnable) {
+                runOnUiThread(runnable);
+            }
+        };
         try {
-            Executor executor = new Executor() {
-                @Override
-                public void execute(Runnable runnable) {
-                    runOnUiThread(runnable);
-                }
-            };
-            BiometricPrompt.AuthenticationCallback callback = new BiometricPrompt.AuthenticationCallback() {
-                @Override
-                public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-                    enterMainApp();
-                }
+            BiometricPrompt prompt = new BiometricPrompt(this, executor,
+                    new BiometricPrompt.AuthenticationCallback() {
+                        @Override
+                        public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                            enterMainApp();
+                        }
 
-                @Override
-                public void onAuthenticationError(int errorCode, CharSequence errString) {
-                    status.setText(String.valueOf(errString)
-                            + " Pulsa el botón para intentarlo de nuevo.");
-                }
+                        @Override
+                        public void onAuthenticationError(int errorCode, CharSequence errString) {
+                            status.setText(String.valueOf(errString));
+                        }
 
-                @Override
-                public void onAuthenticationFailed() {
-                    status.setText("Huella no reconocida. Inténtalo de nuevo.");
-                }
-            };
-            Object prompt = newBiometricPrompt(executor, callback);
-            authenticateWithPrompt(prompt, cryptoObject, executor, callback);
-        } catch (Exception exception) {
+                        @Override
+                        public void onAuthenticationFailed() {
+                            status.setText("Huella no reconocida. Inténtalo de nuevo.");
+                        }
+                    });
+            BiometricPrompt.PromptInfo promptInfo = new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("EuroMillón")
+                    .setSubtitle("Verifica tu huella dactilar")
+                    .setNegativeButtonText("Cancelar")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .build();
+            prompt.authenticate(promptInfo, cryptoObject);
+        } catch (Throwable throwable) {
             status.setText("No se pudo abrir el lector de huellas.");
         }
     }
 
-    private Object newBiometricPrompt(Executor executor,
-                                      BiometricPrompt.AuthenticationCallback callback) throws Exception {
-        Class<?> promptClass = Class.forName("android.hardware.biometrics.BiometricPrompt");
-        try {
-            return promptClass.getConstructor(Context.class, Executor.class,
-                    BiometricPrompt.AuthenticationCallback.class).newInstance(this, executor, callback);
-        } catch (NoSuchMethodException exception) {
-            java.lang.reflect.Constructor<?> ctor = promptClass.getDeclaredConstructor();
-            ctor.setAccessible(true);
-            return ctor.newInstance();
-        }
-    }
 
-    private void authenticateWithPrompt(Object prompt, BiometricPrompt.CryptoObject cryptoObject,
-                                        Executor executor, BiometricPrompt.AuthenticationCallback callback)
-            throws Exception {
-        Class<?> promptClass = Class.forName("android.hardware.biometrics.BiometricPrompt");
-        try {
-            Class<?> builderClass = Class.forName("android.hardware.biometrics.BiometricPrompt$PromptInfo$Builder");
-            Object builder = builderClass.getConstructor().newInstance();
-            builderClass.getMethod("setTitle", CharSequence.class).invoke(builder, "EuroMillón");
-            builderClass.getMethod("setSubtitle", CharSequence.class).invoke(builder, "Verifica tu huella dactilar");
-            builderClass.getMethod("setNegativeButtonText", CharSequence.class).invoke(builder, "Cancelar");
-            builderClass.getMethod("setDeviceCredentialAllowed", boolean.class).invoke(builder, false);
-            Object info = builderClass.getMethod("build").invoke(builder);
-            Class<?> infoClass = Class.forName("android.hardware.biometrics.BiometricPrompt$PromptInfo");
-            promptClass.getMethod("authenticate", infoClass, BiometricPrompt.CryptoObject.class)
-                    .invoke(prompt, info, cryptoObject);
-            return;
-        } catch (NoSuchMethodException | ClassNotFoundException exception) {
-        }
-        Class<?> cryptoClass = Class.forName("android.hardware.biometrics.BiometricPrompt$CryptoObject");
-        Class<?> signalClass = Class.forName("android.os.CancellationSignal");
-        promptClass.getMethod("authenticate", cryptoClass, signalClass, Executor.class,
-                BiometricPrompt.AuthenticationCallback.class)
-                .invoke(prompt, cryptoObject, null, executor, callback);
-    }
 
-    private BiometricPrompt.CryptoObject createBiometricCryptoObject() throws Exception {
+    private Cipher createBiometricCipher() throws Exception {
         try {
-            return buildBiometricCryptoObject();
+            return buildBiometricCipher();
         } catch (Exception exception) {
             KeyStore keyStore = KeyStore.getInstance(KEYSTORE_TYPE);
             keyStore.load(null);
             keyStore.deleteEntry(KEY_ALIAS);
             generateBiometricKey();
-            return buildBiometricCryptoObject();
+            return buildBiometricCipher();
         }
     }
 
-    private BiometricPrompt.CryptoObject buildBiometricCryptoObject() throws Exception {
+    private Cipher buildBiometricCipher() throws Exception {
         KeyStore keyStore = KeyStore.getInstance(KEYSTORE_TYPE);
         keyStore.load(null);
         SecretKey key = (SecretKey) keyStore.getKey(KEY_ALIAS, null);
@@ -582,8 +393,9 @@ public final class MainActivity extends Activity {
                 + KeyProperties.BLOCK_MODE_GCM + "/"
                 + KeyProperties.ENCRYPTION_PADDING_NONE);
         cipher.init(Cipher.ENCRYPT_MODE, key);
-        return new BiometricPrompt.CryptoObject(cipher);
+        return cipher;
     }
+
 
     private void showBiometricSettingsScreen() {
         showingPin = true;
@@ -598,14 +410,14 @@ public final class MainActivity extends Activity {
         layout.setPadding(dp(24), dp(24), dp(24), dp(24));
 
         boolean available = canUseBiometric();
-        boolean enabled = isBiometricLockEnabled();
+        boolean enabled = isBiometricLockEnabled() && available;
 
         TextView title = label("Bloqueo biométrico", 26, WHITE, true);
         title.setGravity(Gravity.CENTER);
         layout.addView(title, matchWrap());
         TextView hint = label(available
                 ? (enabled ? "El desbloqueo con huella está activo." : "El desbloqueo con huella está desactivado.")
-                : "Tu dispositivo no permite huella; se usará un PIN de respaldo.", 14,
+                : "Tu dispositivo no tiene huella dactilar configurada.", 14,
                 enabled ? GOLD : MUTED, true);
         hint.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams hintParams = matchWrap();
@@ -613,36 +425,33 @@ public final class MainActivity extends Activity {
         hintParams.bottomMargin = dp(18);
         layout.addView(hint, hintParams);
 
-        TextView toggleLock = actionButton(enabled ? "Desactivar bloqueo" : "Activar bloqueo", false, null);
-        layout.addView(toggleLock, matchWrap());
-        toggleLock.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                if (isBiometricLockEnabled()) {
-                    setBiometricLockEnabled(false);
-                    renderMain();
-                    message("Bloqueo desactivado");
-                } else if (canUseBiometric()) {
-                    try {
-                        if (!biometricKeyExists()) {
-                            generateBiometricKey();
+        if (available) {
+            TextView toggleLock = actionButton(enabled ? "Desactivar bloqueo por huella"
+                    : "Activar bloqueo por huella", false, null);
+            layout.addView(toggleLock, matchWrap());
+            toggleLock.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    if (isBiometricLockEnabled()) {
+                        setBiometricLockEnabled(false);
+                        renderMain();
+                        message("Bloqueo por huella desactivado");
+                    } else {
+                        try {
+                            if (!biometricKeyExists()) {
+                                generateBiometricKey();
+                            }
+                        } catch (Exception exception) {
+                            message("No se pudo preparar la huella en el dispositivo.");
+                            return;
                         }
-                    } catch (Exception exception) {
-                        message("No se pudo preparar la huella en el dispositivo.");
-                        return;
+                        setBiometricLockEnabled(true);
+                        renderMain();
+                        message("Bloqueo por huella activado");
                     }
-                    setBiometricLockEnabled(true);
-                    renderMain();
-                    message("Bloqueo por huella activado");
-                } else if (!hasPin()) {
-                    showPinLockScreen();
-                } else {
-                    setBiometricLockEnabled(true);
-                    renderMain();
-                    message("Bloqueo por PIN activado");
                 }
-            }
-        });
+            });
+        }
 
         TextView cancel = actionButton("Volver", false, null);
         LinearLayout.LayoutParams cancelParams = matchWrap();
@@ -801,14 +610,9 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(58)));
         setContentView(screen);
         renderPage();
-        schedulePagesPrebuild();
     }
 
     private void schedulePagesPrebuild() {
-        if (pagesPrebuilt) {
-            return;
-        }
-        pagesPrebuilt = true;
         Handler handler = new Handler(Looper.getMainLooper());
         int[] pagesToBuild = {PAGE_BOLETO, PAGE_HISTORY, PAGE_SAVED, PAGE_VERIFY};
         for (int i = 0; i < pagesToBuild.length; i++) {
@@ -837,7 +641,7 @@ public final class MainActivity extends Activity {
                             break;
                     }
                 }
-            }, 1000 + i * 800);
+            }, 500 + i * 600);
         }
     }
 
@@ -926,6 +730,9 @@ public final class MainActivity extends Activity {
                     renderPage(false);
                 }
             });
+        }
+        if (refresh) {
+            schedulePagesPrebuild();
         }
     }
 
@@ -1545,17 +1352,35 @@ public final class MainActivity extends Activity {
                     break;
                 }
                 listed++;
-                int numHits = countHits(item.numbers, new HashSet<>(draw.numbers));
-                int starHits = countHits(item.stars, new HashSet<>(draw.stars));
-                card.addView(label(draw.date + ": " + numHits + " núm. + " + starHits + " est.",
-                        12, (numHits > 0 || starHits > 0) ? MATCH_COLOR : MUTED, numHits >= 2));
+                addDrawHitsLine(card, item, draw);
             }
             if (listed == 0) {
-                card.addView(label("Aún no hay sorteos posteriores a cuando la guardaste.",
-                        12, MUTED, false));
+                if (sinceSaved) {
+                    card.addView(label("Aún no hay sorteos posteriores a tu guardado. "
+                            + "Mostramos los últimos disponibles:", 12, MUTED, false));
+                }
+                int recent = 0;
+                for (Draw draw : draws) {
+                    if (recent >= 5) {
+                        break;
+                    }
+                    recent++;
+                    addDrawHitsLine(card, item, draw);
+                }
+                if (recent == 0) {
+                    card.addView(label("No hay sorteos disponibles para verificar.",
+                            12, MUTED, false));
+                }
             }
         }
         return pageLayout;
+    }
+
+    private void addDrawHitsLine(LinearLayout card, SavedCombination item, Draw draw) {
+        int numHits = countHits(item.numbers, new HashSet<>(draw.numbers));
+        int starHits = countHits(item.stars, new HashSet<>(draw.stars));
+        card.addView(label(draw.date + ": " + numHits + " núm. + " + starHits + " est.",
+                12, (numHits > 0 || starHits > 0) ? MATCH_COLOR : MUTED, numHits >= 2));
     }
 
     private LinearLayout buildSavedPage() {
