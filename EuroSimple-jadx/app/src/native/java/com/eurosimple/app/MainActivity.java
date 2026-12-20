@@ -864,12 +864,8 @@ public final class MainActivity extends FragmentActivity {
     private LinearLayout buildBoletoPage() {
         LinearLayout pageLayout = pageLayout();
         pageLayout.addView(label("Boleto manual", 22, WHITE, true));
-        pageLayout.addView(label("Toca las bolas para elegir 5 números y 2 estrellas.", 13, MUTED, false));
         FrequencyProfile profile = cachedProfile();
         addManualTicket(pageLayout, profile);
-        addGap(pageLayout, 8);
-        pageLayout.addView(label("Las frecuencias describen sorteos pasados (" + activeDraws().size()
-                + " sorteos en " + periodMonths + " meses) y no predicen resultados futuros.", 12, MUTED, false));
         return pageLayout;
     }
 
@@ -896,7 +892,7 @@ public final class MainActivity extends FragmentActivity {
 
         addGap(ticket, 6);
         addTicketSectionTitle(ticket, "Números");
-        addManualBallGrid(ticket, false, 6, profile);
+        addManualBallGrid(ticket, false, 7, profile);
         addGap(ticket, 6);
         addTicketSectionTitle(ticket, "Estrellas de la suerte");
         addManualBallGrid(ticket, true, 6, profile);
@@ -1087,12 +1083,12 @@ public final class MainActivity extends FragmentActivity {
                     LinearLayout cell = new LinearLayout(this);
                     cell.setOrientation(LinearLayout.VERTICAL);
                     cell.setGravity(Gravity.CENTER);
-                    cell.setPadding(dp(2), dp(4), dp(2), dp(4));
+                    cell.setPadding(dp(2), dp(3), dp(2), dp(3));
                     cell.setBackground(rounded(PANEL, 12, BORDER));
                     TextView choice = ball(value, stars, tempBorderColor(temperatureOf(value, stars, profile)),
                             temperatureOf(value, stars, profile) == TEMP_NEUTRAL ? 0 : 2);
                     choice.setTextSize(12);
-                    cell.setMinimumHeight(dp(42));
+                    cell.setMinimumHeight(dp(38));
                     cell.setClickable(true);
                     cell.setFocusable(true);
                     cell.setContentDescription(manualBallDescription(value, stars, profile));
@@ -1104,7 +1100,7 @@ public final class MainActivity extends FragmentActivity {
                     });
                     int availableWidthDp = (int) (getResources().getDisplayMetrics().widthPixels
                             / getResources().getDisplayMetrics().density) - 52;
-                    int ballSizeDp = Math.max(30, Math.min(40, availableWidthDp / 6 - 6));
+                    int ballSizeDp = Math.max(28, Math.min(36, availableWidthDp / columns - 6));
                     cell.addView(choice, new LinearLayout.LayoutParams(dp(ballSizeDp), dp(ballSizeDp)));
                     int frequency = stars ? profile.starCounts[value] : profile.numberCounts[value];
                     TextView frequencyLabel = label(frequency + "x", 9, MUTED, false);
