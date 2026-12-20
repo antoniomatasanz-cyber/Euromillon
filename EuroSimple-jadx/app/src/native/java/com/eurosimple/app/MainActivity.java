@@ -11,10 +11,14 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.util.Base64;
@@ -42,6 +46,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.text.ParseException;
@@ -58,19 +63,25 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.Executor;
 
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
 public final class MainActivity extends Activity {
     private static final String APP_VERSION = "v1.3";
     private static final String PREFS = "euromillon_local";
+    private static final String BIOMETRIC_ENABLED = "biometric_enabled";
+    private static final String KEYSTORE_TYPE = "AndroidKeyStore";
+    private static final String KEY_ALIAS = "euromillon_unlock";
     private static final String PIN_SALT = "pin_salt";
     private static final String PIN_HASH = "pin_hash";
     private static final String PIN_ITERATIONS = "pin_iterations";
     private static final int PIN_HASH_ITERATIONS = 10000;
     private static final int PIN_HASH_ITERATIONS_LEGACY = 120000;
-    private static final String PIN_ENABLED = "pin_enabled";
     private static final String SAVED_COMBINATIONS = "saved_combinations";
     private static final String CUSTOM_DRAWS = "custom_draws";
     private static final String SYNCED_DRAWS = "synced_draws";
@@ -105,8 +116,8 @@ public final class MainActivity extends Activity {
     private static final int PAGE_GENERATE = 0;
     private static final int PAGE_BOLETO = 1;
     private static final int PAGE_HISTORY = 2;
-    private static final int PAGE_STATS = 3;
-    private static final int PAGE_SAVED = 4;
+    private static final int PAGE_SAVED = 3;
+    private static final int PAGE_VERIFY = 4;
 
     private static final int TEMP_COLD = -1;
     private static final int TEMP_NEUTRAL = 0;
@@ -166,18 +177,14 @@ public final class MainActivity extends Activity {
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override
             public void run() {
-                if (!isPinEnabled()) {
-                    enterMainApp();
-                } else {
-                    showPinScreen(!hasPin());
-                }
+                openWithLock();
             }
         }, 250);
     }
 
     @Override
     protected void onStop() {
-        if (authenticated && !showingPin && isPinEnabled() && hasPin()) {
+        if (authenticated && !showingPin && isBiometricLockEnabled()) {
             requireUnlockOnResume = true;
         }
         super.onStop();
@@ -186,9 +193,27 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        if (requireUnlockOnResume && authenticated && isPinEnabled() && hasPin()) {
+        if (requireUnlockOnResume && authenticated && isBiometricLockEnabled()) {
             requireUnlockOnResume = false;
-            showPinScreen(false);
+            if (canUseBiometric()) {
+                showBiometricLockScreen();
+            } else {
+                showPinLockScreen();
+            }
+        }
+    }
+
+    private void openWithLock() {
+        boolean legacyPin = preferences.getBoolean("pin_enabled", true);
+        if (!preferences.contains(BIOMETRIC_ENABLED) && legacyPin) {
+            setBiometricLockEnabled(true);
+        }
+        if (!isBiometricLockEnabled()) {
+            enterMainApp();
+        } else if (canUseBiometric()) {
+            showBiometricLockScreen();
+        } else {
+            showPinLockScreen();
         }
     }
 
@@ -214,7 +239,80 @@ public final class MainActivity extends Activity {
         setContentView(splash);
     }
 
-    private void showPinScreen(final boolean setup) {
+    private boolean isBiometricLockEnabled() {
+        return preferences.getBoolean(BIOMETRIC_ENABLED, false);
+    }
+
+    private void setBiometricLockEnabled(boolean enabled) {
+        if (!preferences.edit().putBoolean(BIOMETRIC_ENABLED, enabled).commit()) {
+            throw new IllegalStateException("No se pudo guardar la configuracion de la huella.");
+        }
+    }
+
+    private boolean canUseBiometric() {
+        if (Build.VERSION.SDK_INT < 28
+                || !getPackageManager().hasSystemFeature("android.hardware.fingerprint")) {
+            return false;
+        }
+        try {
+            Class<?> managerClass = Class.forName("android.hardware.biometrics.BiometricManager");
+            Object manager = managerClass.getMethod("from", Context.class).invoke(null, this);
+            Object result = managerClass.getMethod("canAuthenticate").invoke(manager);
+            return Integer.valueOf(0).equals(result);
+        } catch (NoSuchMethodException | ClassNotFoundException exception) {
+            try {
+                newBiometricPrompt(new Executor() {
+                    @Override
+                    public void execute(Runnable runnable) {
+                        runOnUiThread(runnable);
+                    }
+                }, new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int errorCode, CharSequence errString) {
+                    }
+
+                    @Override
+                    public void onAuthenticationFailed() {
+                    }
+                });
+                return true;
+            } catch (Exception inner) {
+                return false;
+            }
+        } catch (Exception exception) {
+            return false;
+        }
+    }
+
+
+    private boolean biometricKeyExists() {
+        try {
+            KeyStore keyStore = KeyStore.getInstance(KEYSTORE_TYPE);
+            keyStore.load(null);
+            return keyStore.containsAlias(KEY_ALIAS);
+        } catch (Exception exception) {
+            return false;
+        }
+    }
+
+    private void generateBiometricKey() throws Exception {
+        KeyGenerator keyGenerator = KeyGenerator.getInstance(
+                KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_TYPE);
+        keyGenerator.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setUserAuthenticationRequired(true)
+                .setInvalidatedByBiometricEnrollment(true)
+                .build());
+        keyGenerator.generateKey();
+    }
+
+    private void showBiometricLockScreen() {
         showingPin = true;
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -222,12 +320,114 @@ public final class MainActivity extends Activity {
         layout.setPadding(dp(28), dp(24), dp(28), dp(24));
         layout.setBackgroundColor(NAVY);
 
-        TextView title = label(setup ? "Crea tu PIN" : "Introduce tu PIN", 27, WHITE, true);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(getApplicationInfo().icon);
+        layout.addView(logo, new LinearLayout.LayoutParams(dp(88), dp(88)));
+
+        TextView title = label("EuroMillón", 26, WHITE, true);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleParams = matchWrap();
+        titleParams.topMargin = dp(16);
+        layout.addView(title, titleParams);
+
+        TextView hint = label("Desbloquea con tu huella dactilar para entrar.", 14, MUTED, false);
+        hint.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams hintParams = matchWrap();
+        hintParams.topMargin = dp(8);
+        layout.addView(hint, hintParams);
+
+        final TextView status = label("", 13, GOLD, false);
+        status.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams statusParams = matchWrap();
+        statusParams.topMargin = dp(14);
+        layout.addView(status, statusParams);
+
+        TextView unlock = actionButton("Desbloquear con huella", true, null);
+        LinearLayout.LayoutParams unlockParams = matchWrap();
+        unlockParams.topMargin = dp(18);
+        layout.addView(unlock, unlockParams);
+        unlock.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                startBiometricPrompt(status);
+            }
+        });
+
+        setContentView(layout);
+        startBiometricPrompt(status);
+    }
+
+    private boolean hasPin() {
+        return preferences.contains(PIN_HASH);
+    }
+
+    private void storePin(String pin) {
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        byte[] hash = derivePinHash(pin, salt, PIN_HASH_ITERATIONS);
+        if (!preferences.edit()
+                .putString(PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
+                .putString(PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
+                .putInt(PIN_ITERATIONS, PIN_HASH_ITERATIONS)
+                .commit()) {
+            throw new IllegalStateException("No se pudo guardar el PIN.");
+        }
+    }
+
+    private boolean verifyPin(String pin) {
+        if (!hasPin()) {
+            return false;
+        }
+        byte[] salt = Base64.decode(preferences.getString(PIN_SALT, ""), Base64.NO_WRAP);
+        byte[] expected = Base64.decode(preferences.getString(PIN_HASH, ""), Base64.NO_WRAP);
+        int iterations = preferences.getInt(PIN_ITERATIONS, PIN_HASH_ITERATIONS_LEGACY);
+        boolean valid = MessageDigest.isEqual(expected, derivePinHash(pin, salt, iterations));
+        if (valid && iterations != PIN_HASH_ITERATIONS) {
+            storePin(pin);
+        }
+        return valid;
+    }
+
+    private byte[] derivePinHash(String pin, byte[] salt, int iterations) {
+        PBEKeySpec spec = new PBEKeySpec(pin.toCharArray(), salt, iterations, 256);
+        try {
+            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).getEncoded();
+        } catch (GeneralSecurityException exception) {
+            throw new IllegalStateException("No se pudo verificar el PIN.", exception);
+        } finally {
+            spec.clearPassword();
+        }
+    }
+
+    private EditText pinField(String hint) {
+        EditText field = new EditText(this);
+        field.setHint(hint);
+        field.setHintTextColor(MUTED);
+        field.setTextColor(WHITE);
+        field.setGravity(Gravity.CENTER);
+        field.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        field.setSingleLine(true);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
+        field.setPadding(dp(14), dp(8), dp(14), dp(8));
+        field.setBackground(rounded(PANEL, 12, BORDER));
+        return field;
+    }
+
+    private void showPinLockScreen() {
+        showingPin = true;
+        final boolean setup = !hasPin();
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setGravity(Gravity.CENTER);
+        layout.setPadding(dp(28), dp(24), dp(28), dp(24));
+        layout.setBackgroundColor(NAVY);
+
+        TextView title = label(setup ? "Crea tu PIN de respaldo" : "Introduce tu PIN", 26, WHITE, true);
         title.setGravity(Gravity.CENTER);
         layout.addView(title, matchWrap());
         TextView hint = label(setup
-                ? "Elige un PIN de 4 a 8 cifras para proteger el acceso."
-                : "El PIN se solicita al abrir o volver a la app.", 14, MUTED, false);
+                ? "Tu dispositivo no permite huella. Elige un PIN de 4 a 8 cifras para desbloquear."
+                : "Desbloquea con tu PIN de respaldo.", 14, MUTED, false);
         hint.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams hintParams = matchWrap();
         hintParams.topMargin = dp(10);
@@ -246,24 +446,7 @@ public final class MainActivity extends Activity {
             confirmation = null;
         }
 
-        final boolean[] visible = {false};
-        final TextView toggleVisibility = actionButton("Mostrar PIN", false, null);
-        LinearLayout.LayoutParams toggleParams = matchWrap();
-        toggleParams.topMargin = dp(10);
-        layout.addView(toggleVisibility, toggleParams);
-        toggleVisibility.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                visible[0] = !visible[0];
-                applyPinVisibility(pin, visible[0]);
-                if (confirmation != null) {
-                    applyPinVisibility(confirmation, visible[0]);
-                }
-                toggleVisibility.setText(visible[0] ? "Ocultar PIN" : "Mostrar PIN");
-            }
-        });
-
-        TextView enter = actionButton(setup ? "Guardar PIN" : "Entrar", true, null);
+        TextView enter = actionButton(setup ? "Guardar PIN y entrar" : "Entrar", true, null);
         LinearLayout.LayoutParams enterParams = matchWrap();
         enterParams.topMargin = dp(16);
         layout.addView(enter, enterParams);
@@ -272,13 +455,13 @@ public final class MainActivity extends Activity {
             public void onClick(View view) {
                 String value = pin.getText().toString();
                 if (setup) {
-                    if (!isValidPin(value)) {
+                    if (!value.matches("[0-9]{4,8}")) {
                         message("El PIN debe tener entre 4 y 8 cifras.");
                     } else if (!value.equals(confirmation.getText().toString())) {
                         confirmation.setError("Los PIN no coinciden");
                     } else {
-                        setPinEnabled(true);
                         storePin(value);
+                        setBiometricLockEnabled(true);
                         enterMainApp();
                     }
                 } else if (verifyPin(value)) {
@@ -290,23 +473,119 @@ public final class MainActivity extends Activity {
             }
         });
 
-        if (setup) {
-            TextView skip = actionButton("Usar sin PIN", false, null);
-            LinearLayout.LayoutParams skipParams = matchWrap();
-            skipParams.topMargin = dp(10);
-            layout.addView(skip, skipParams);
-            skip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View view) {
-                    setPinEnabled(false);
-                    enterMainApp();
-                }
-            });
-        }
         setContentView(layout);
     }
 
-    private void showChangePinScreen() {
+    private void startBiometricPrompt(final TextView status) {
+        if (!canUseBiometric()) {
+            status.setText("El desbloqueo con huella no está disponible en este dispositivo.");
+            return;
+        }
+        final BiometricPrompt.CryptoObject cryptoObject;
+        try {
+            cryptoObject = createBiometricCryptoObject();
+        } catch (Exception exception) {
+            status.setText("No se pudo preparar la huella. Inténtalo de nuevo.");
+            return;
+        }
+        try {
+            Executor executor = new Executor() {
+                @Override
+                public void execute(Runnable runnable) {
+                    runOnUiThread(runnable);
+                }
+            };
+            BiometricPrompt.AuthenticationCallback callback = new BiometricPrompt.AuthenticationCallback() {
+                @Override
+                public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                    enterMainApp();
+                }
+
+                @Override
+                public void onAuthenticationError(int errorCode, CharSequence errString) {
+                    status.setText(String.valueOf(errString)
+                            + " Pulsa el botón para intentarlo de nuevo.");
+                }
+
+                @Override
+                public void onAuthenticationFailed() {
+                    status.setText("Huella no reconocida. Inténtalo de nuevo.");
+                }
+            };
+            Object prompt = newBiometricPrompt(executor, callback);
+            authenticateWithPrompt(prompt, cryptoObject, executor, callback);
+        } catch (Exception exception) {
+            status.setText("No se pudo abrir el lector de huellas.");
+        }
+    }
+
+    private Object newBiometricPrompt(Executor executor,
+                                      BiometricPrompt.AuthenticationCallback callback) throws Exception {
+        Class<?> promptClass = Class.forName("android.hardware.biometrics.BiometricPrompt");
+        try {
+            return promptClass.getConstructor(Context.class, Executor.class,
+                    BiometricPrompt.AuthenticationCallback.class).newInstance(this, executor, callback);
+        } catch (NoSuchMethodException exception) {
+            java.lang.reflect.Constructor<?> ctor = promptClass.getDeclaredConstructor();
+            ctor.setAccessible(true);
+            return ctor.newInstance();
+        }
+    }
+
+    private void authenticateWithPrompt(Object prompt, BiometricPrompt.CryptoObject cryptoObject,
+                                        Executor executor, BiometricPrompt.AuthenticationCallback callback)
+            throws Exception {
+        Class<?> promptClass = Class.forName("android.hardware.biometrics.BiometricPrompt");
+        try {
+            Class<?> builderClass = Class.forName("android.hardware.biometrics.BiometricPrompt$PromptInfo$Builder");
+            Object builder = builderClass.getConstructor().newInstance();
+            builderClass.getMethod("setTitle", CharSequence.class).invoke(builder, "EuroMillón");
+            builderClass.getMethod("setSubtitle", CharSequence.class).invoke(builder, "Verifica tu huella dactilar");
+            builderClass.getMethod("setNegativeButtonText", CharSequence.class).invoke(builder, "Cancelar");
+            builderClass.getMethod("setDeviceCredentialAllowed", boolean.class).invoke(builder, false);
+            Object info = builderClass.getMethod("build").invoke(builder);
+            Class<?> infoClass = Class.forName("android.hardware.biometrics.BiometricPrompt$PromptInfo");
+            promptClass.getMethod("authenticate", infoClass, BiometricPrompt.CryptoObject.class)
+                    .invoke(prompt, info, cryptoObject);
+            return;
+        } catch (NoSuchMethodException | ClassNotFoundException exception) {
+        }
+        Class<?> cryptoClass = Class.forName("android.hardware.biometrics.BiometricPrompt$CryptoObject");
+        Class<?> signalClass = Class.forName("android.os.CancellationSignal");
+        promptClass.getMethod("authenticate", cryptoClass, signalClass, Executor.class,
+                BiometricPrompt.AuthenticationCallback.class)
+                .invoke(prompt, cryptoObject, null, executor, callback);
+    }
+
+    private BiometricPrompt.CryptoObject createBiometricCryptoObject() throws Exception {
+        try {
+            return buildBiometricCryptoObject();
+        } catch (Exception exception) {
+            KeyStore keyStore = KeyStore.getInstance(KEYSTORE_TYPE);
+            keyStore.load(null);
+            keyStore.deleteEntry(KEY_ALIAS);
+            generateBiometricKey();
+            return buildBiometricCryptoObject();
+        }
+    }
+
+    private BiometricPrompt.CryptoObject buildBiometricCryptoObject() throws Exception {
+        KeyStore keyStore = KeyStore.getInstance(KEYSTORE_TYPE);
+        keyStore.load(null);
+        SecretKey key = (SecretKey) keyStore.getKey(KEY_ALIAS, null);
+        if (key == null) {
+            generateBiometricKey();
+            keyStore.load(null);
+            key = (SecretKey) keyStore.getKey(KEY_ALIAS, null);
+        }
+        Cipher cipher = Cipher.getInstance(KeyProperties.KEY_ALGORITHM_AES + "/"
+                + KeyProperties.BLOCK_MODE_GCM + "/"
+                + KeyProperties.ENCRYPTION_PADDING_NONE);
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        return new BiometricPrompt.CryptoObject(cipher);
+    }
+
+    private void showBiometricSettingsScreen() {
         showingPin = true;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -318,98 +597,52 @@ public final class MainActivity extends Activity {
         layout.setGravity(Gravity.CENTER_HORIZONTAL);
         layout.setPadding(dp(24), dp(24), dp(24), dp(24));
 
-        final boolean currentlyHasPin = hasPin();
-        final boolean currentlyEnabled = isPinEnabled() && currentlyHasPin;
+        boolean available = canUseBiometric();
+        boolean enabled = isBiometricLockEnabled();
 
-        TextView title = label("Seguridad y PIN", 26, WHITE, true);
+        TextView title = label("Bloqueo biométrico", 26, WHITE, true);
         title.setGravity(Gravity.CENTER);
         layout.addView(title, matchWrap());
-        TextView hint = label(currentlyEnabled
-                ? "El bloqueo con PIN está activo."
-                : "El bloqueo con PIN está desactivado.", 14, currentlyEnabled ? GOLD : MUTED, true);
+        TextView hint = label(available
+                ? (enabled ? "El desbloqueo con huella está activo." : "El desbloqueo con huella está desactivado.")
+                : "Tu dispositivo no permite huella; se usará un PIN de respaldo.", 14,
+                enabled ? GOLD : MUTED, true);
         hint.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams hintParams = matchWrap();
         hintParams.topMargin = dp(8);
         hintParams.bottomMargin = dp(18);
         layout.addView(hint, hintParams);
 
-        final EditText current = currentlyHasPin ? pinField("PIN actual") : null;
-        if (current != null) {
-            layout.addView(current, matchWrap());
-            addGap(layout, 10);
-        }
-        final EditText next = pinField("Nuevo PIN (4–8 cifras)");
-        final EditText repeat = pinField("Repite el nuevo PIN");
-        layout.addView(next, matchWrap());
-        addGap(layout, 10);
-        layout.addView(repeat, matchWrap());
-
-        final boolean[] visible = {false};
-        final TextView toggleVisibility = actionButton("Mostrar cifras", false, null);
-        LinearLayout.LayoutParams toggleParams = matchWrap();
-        toggleParams.topMargin = dp(10);
-        layout.addView(toggleVisibility, toggleParams);
-        toggleVisibility.setOnClickListener(new View.OnClickListener() {
+        TextView toggleLock = actionButton(enabled ? "Desactivar bloqueo" : "Activar bloqueo", false, null);
+        layout.addView(toggleLock, matchWrap());
+        toggleLock.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                visible[0] = !visible[0];
-                if (current != null) {
-                    applyPinVisibility(current, visible[0]);
-                }
-                applyPinVisibility(next, visible[0]);
-                applyPinVisibility(repeat, visible[0]);
-                toggleVisibility.setText(visible[0] ? "Ocultar cifras" : "Mostrar cifras");
-            }
-        });
-
-        TextView save = actionButton(currentlyHasPin ? "Actualizar y activar PIN" : "Crear y activar PIN", true, null);
-        LinearLayout.LayoutParams saveParams = matchWrap();
-        saveParams.topMargin = dp(16);
-        layout.addView(save, saveParams);
-        save.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                String newPin = next.getText().toString();
-                if (current != null && !verifyPin(current.getText().toString())) {
-                    current.setError("PIN actual incorrecto");
-                } else if (!isValidPin(newPin)) {
-                    next.setError("Usa entre 4 y 8 cifras");
-                } else if (!newPin.equals(repeat.getText().toString())) {
-                    repeat.setError("Los PIN no coinciden");
-                } else {
-                    storePin(newPin);
-                    setPinEnabled(true);
+                if (isBiometricLockEnabled()) {
+                    setBiometricLockEnabled(false);
                     renderMain();
-                    message("PIN actualizado y activado");
+                    message("Bloqueo desactivado");
+                } else if (canUseBiometric()) {
+                    try {
+                        if (!biometricKeyExists()) {
+                            generateBiometricKey();
+                        }
+                    } catch (Exception exception) {
+                        message("No se pudo preparar la huella en el dispositivo.");
+                        return;
+                    }
+                    setBiometricLockEnabled(true);
+                    renderMain();
+                    message("Bloqueo por huella activado");
+                } else if (!hasPin()) {
+                    showPinLockScreen();
+                } else {
+                    setBiometricLockEnabled(true);
+                    renderMain();
+                    message("Bloqueo por PIN activado");
                 }
             }
         });
-
-        if (currentlyHasPin) {
-            TextView toggleLock = actionButton(currentlyEnabled ? "Desactivar bloqueo por PIN" : "Reactivar PIN guardado",
-                    false, null);
-            LinearLayout.LayoutParams lockParams = matchWrap();
-            lockParams.topMargin = dp(10);
-            layout.addView(toggleLock, lockParams);
-            toggleLock.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View view) {
-                    if (currentlyEnabled) {
-                        if (!verifyPin(current.getText().toString())) {
-                            current.setError("Introduce tu PIN actual para desactivarlo");
-                            return;
-                        }
-                        setPinEnabled(false);
-                        renderMain();
-                        message("Bloqueo por PIN desactivado");
-                    } else {
-                        setPinEnabled(true);
-                        renderMain();
-                        message("Bloqueo por PIN activado");
-                    }
-                }
-            });
-        }
 
         TextView cancel = actionButton("Volver", false, null);
         LinearLayout.LayoutParams cancelParams = matchWrap();
@@ -426,15 +659,6 @@ public final class MainActivity extends Activity {
         setContentView(root);
     }
 
-    private void applyPinVisibility(EditText field, boolean visible) {
-        int pos = field.getSelectionEnd();
-        field.setInputType(visible
-                ? InputType.TYPE_CLASS_NUMBER
-                : (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD));
-        if (pos >= 0) {
-            field.setSelection(Math.min(pos, field.getText().length()));
-        }
-    }
 
     private void enterMainApp() {
         showingPin = false;
@@ -549,18 +773,18 @@ public final class MainActivity extends Activity {
         LinearLayout titleWrap = new LinearLayout(this);
         titleWrap.setOrientation(LinearLayout.VERTICAL);
         titleWrap.addView(label("EuroMillón", 19, WHITE, true));
-        titleWrap.addView(label(APP_VERSION + " · " + (isPinEnabled() && hasPin() ? "PIN activo" : "Sin PIN"),
+        titleWrap.addView(label(APP_VERSION + " · " + (isBiometricLockEnabled() ? "Huella activa" : "Sin bloqueo"),
                 11, MUTED, false));
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         titleParams.leftMargin = dp(10);
         header.addView(titleWrap, titleParams);
-        TextView pinButton = actionButton("PIN", false, null);
-        header.addView(pinButton, new LinearLayout.LayoutParams(dp(64), dp(40)));
-        pinButton.setOnClickListener(new View.OnClickListener() {
+        TextView biometricButton = actionButton("Huella", false, null);
+        header.addView(biometricButton, new LinearLayout.LayoutParams(dp(64), dp(40)));
+        biometricButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                showChangePinScreen();
+                showBiometricSettingsScreen();
             }
         });
         screen.addView(header, new LinearLayout.LayoutParams(
@@ -586,7 +810,7 @@ public final class MainActivity extends Activity {
         }
         pagesPrebuilt = true;
         Handler handler = new Handler(Looper.getMainLooper());
-        int[] pagesToBuild = {PAGE_BOLETO, PAGE_HISTORY, PAGE_STATS, PAGE_SAVED};
+        int[] pagesToBuild = {PAGE_BOLETO, PAGE_HISTORY, PAGE_SAVED, PAGE_VERIFY};
         for (int i = 0; i < pagesToBuild.length; i++) {
             final int targetPage = pagesToBuild[i];
             handler.postDelayed(new Runnable() {
@@ -605,11 +829,11 @@ public final class MainActivity extends Activity {
                         case PAGE_HISTORY:
                             pageCache[targetPage] = scrollView(buildHistoryPage());
                             break;
-                        case PAGE_STATS:
-                            pageCache[targetPage] = scrollView(buildStatsPage());
-                            break;
                         case PAGE_SAVED:
                             pageCache[targetPage] = scrollView(buildSavedPage());
+                            break;
+                        case PAGE_VERIFY:
+                            pageCache[targetPage] = scrollView(buildVerifyPage());
                             break;
                     }
                 }
@@ -663,11 +887,11 @@ public final class MainActivity extends Activity {
                 case PAGE_HISTORY:
                     pageView = scrollView(buildHistoryPage());
                     break;
-                case PAGE_STATS:
-                    pageView = scrollView(buildStatsPage());
-                    break;
                 case PAGE_SAVED:
                     pageView = scrollView(buildSavedPage());
+                    break;
+                case PAGE_VERIFY:
+                    pageView = scrollView(buildVerifyPage());
                     break;
                 default:
                     throw new IllegalStateException("Pestaña desconocida: " + page);
@@ -687,7 +911,7 @@ public final class MainActivity extends Activity {
             });
         }
 
-        String[] names = {"Generar", "Boleto", "Historial", "Estadísticas", "Guardadas"};
+        String[] names = {"Generar", "Boleto", "Historial", "Guardadas", "Verificar"};
         for (int i = 0; i < names.length; i++) {
             final int selected = i;
             TextView tab = label(names[i], 11, page == i ? GOLD : MUTED, page == i);
@@ -866,14 +1090,14 @@ public final class MainActivity extends Activity {
         manualBallViews.clear();
         manualBallCells.clear();
 
-        addGap(ticket, 10);
+        addGap(ticket, 6);
         addTicketSectionTitle(ticket, "Números");
-        addManualBallGrid(ticket, false, 5, profile);
-        addGap(ticket, 8);
+        addManualBallGrid(ticket, false, 6, profile);
+        addGap(ticket, 6);
         addTicketSectionTitle(ticket, "Estrellas de la suerte");
         addManualBallGrid(ticket, true, 6, profile);
 
-        addGap(ticket, 8);
+        addGap(ticket, 6);
         LinearLayout ticketActions = new LinearLayout(this);
         ticketActions.setOrientation(LinearLayout.HORIZONTAL);
         TextView randomize = actionButton("Aleatorio", false, null);
@@ -914,7 +1138,7 @@ public final class MainActivity extends Activity {
         addGap(ticket, 6);
         manualCombinationPreview = new LinearLayout(this);
         manualCombinationPreview.setOrientation(LinearLayout.VERTICAL);
-        manualCombinationPreview.setPadding(dp(10), dp(8), dp(10), dp(8));
+        manualCombinationPreview.setPadding(dp(10), dp(6), dp(10), dp(6));
         manualCombinationPreview.setBackground(rounded(NAVY, 12, BORDER));
         ticket.addView(manualCombinationPreview, matchWrap());
         renderManualCombinationPreview(profile);
@@ -1059,12 +1283,12 @@ public final class MainActivity extends Activity {
                     LinearLayout cell = new LinearLayout(this);
                     cell.setOrientation(LinearLayout.VERTICAL);
                     cell.setGravity(Gravity.CENTER);
-                    cell.setPadding(dp(2), dp(5), dp(2), dp(5));
+                    cell.setPadding(dp(2), dp(4), dp(2), dp(4));
                     cell.setBackground(rounded(PANEL, 12, BORDER));
                     TextView choice = ball(value, stars, tempBorderColor(temperatureOf(value, stars, profile)),
                             temperatureOf(value, stars, profile) == TEMP_NEUTRAL ? 0 : 2);
                     choice.setTextSize(12);
-                    cell.setMinimumHeight(dp(46));
+                    cell.setMinimumHeight(dp(42));
                     cell.setClickable(true);
                     cell.setFocusable(true);
                     cell.setContentDescription(manualBallDescription(value, stars, profile));
@@ -1076,10 +1300,7 @@ public final class MainActivity extends Activity {
                     });
                     int availableWidthDp = (int) (getResources().getDisplayMetrics().widthPixels
                             / getResources().getDisplayMetrics().density) - 52;
-                    int ballSizeDp = Math.max(34, Math.min(44, availableWidthDp / 6 - 4));
-                    if (!stars) {
-                        ballSizeDp = Math.min(44, ballSizeDp + 5);
-                    }
+                    int ballSizeDp = Math.max(30, Math.min(40, availableWidthDp / 6 - 6));
                     cell.addView(choice, new LinearLayout.LayoutParams(dp(ballSizeDp), dp(ballSizeDp)));
                     int frequency = stars ? profile.starCounts[value] : profile.numberCounts[value];
                     TextView frequencyLabel = label(frequency + "x", 9, MUTED, false);
@@ -1290,28 +1511,50 @@ public final class MainActivity extends Activity {
         return pageLayout;
     }
 
-    private LinearLayout buildStatsPage() {
+
+    private LinearLayout buildVerifyPage() {
         LinearLayout pageLayout = pageLayout();
-        pageLayout.addView(label("Números fríos y calientes", 22, WHITE, true));
-        pageLayout.addView(label("Top " + HOT_LIMIT_NUMBERS + " calientes y " + COLD_LIMIT_NUMBERS
-                + " fríos en números; top " + HOT_LIMIT_STARS + " en estrellas.", 14, MUTED, false));
-        addGap(pageLayout, 14);
-        addPeriodPicker(pageLayout);
+        pageLayout.addView(label("Verificar apuestas guardadas", 22, WHITE, true));
+        pageLayout.addView(label("Aciertos de tus combinaciones guardadas en los sorteos posteriores a cuando las guardaste.", 13, MUTED, false));
+        addGap(pageLayout, 10);
+        if (saved.isEmpty()) {
+            LinearLayout empty = section(pageLayout);
+            empty.addView(label("Todavía no tienes combinaciones guardadas. Guárdalas en Guardadas o en el boleto y aparecerán aquí para verificarlas.", 15, MUTED, false));
+            return pageLayout;
+        }
         List<Draw> draws = activeDraws();
-        addGap(pageLayout, 8);
-        pageLayout.addView(label("Base de análisis: " + draws.size() + " sorteos (" + periodMonths + " meses)",
-                13, MUTED, false));
         FrequencyProfile profile = cachedProfile();
-        addFrequencySection(pageLayout, "Números más calientes (Top " + HOT_LIMIT_NUMBERS + ")",
-                profile.numberCounts, true, HOT_LIMIT_NUMBERS, false, profile);
-        addFrequencySection(pageLayout, "Números más fríos (" + COLD_LIMIT_NUMBERS + " menos frecuentes)",
-                profile.numberCounts, false, COLD_LIMIT_NUMBERS, false, profile);
-        addFrequencySection(pageLayout, "Estrellas más calientes (Top " + HOT_LIMIT_STARS + ")",
-                profile.starCounts, true, HOT_LIMIT_STARS, true, profile);
-        addFrequencySection(pageLayout, "Estrellas más frías (" + COLD_LIMIT_STARS + " menos frecuentes)",
-                profile.starCounts, false, COLD_LIMIT_STARS, true, profile);
-        addGap(pageLayout, 12);
-        pageLayout.addView(label("Los sorteos son aleatorios: una frecuencia pasada no cambia la probabilidad futura.", 12, MUTED, false));
+        for (SavedCombination item : saved) {
+            LinearLayout card = section(pageLayout);
+            card.addView(label(item.label, 16, WHITE, true));
+            boolean sinceSaved = !item.savedAt.isEmpty();
+            addGap(card, 4);
+            card.addView(label(sinceSaved
+                    ? "Guardada el " + item.savedAt : "Guardada antes de esta función", 12, MUTED, false));
+            addGap(card, 8);
+            addTemperatureBalls(card, item.numbers, false, profile);
+            addGap(card, 8);
+            addTemperatureBalls(card, item.stars, true, profile);
+            addGap(card, 10);
+            card.addView(label(sinceSaved
+                    ? "Sorteos posteriores a su guardado:"
+                    : "Verificación histórica (últimos sorteos):", 12, GOLD, true));
+            int listed = 0;
+            for (Draw draw : draws) {
+                if ((sinceSaved && draw.date.compareTo(item.savedAt) <= 0) || listed >= 8) {
+                    break;
+                }
+                listed++;
+                int numHits = countHits(item.numbers, new HashSet<>(draw.numbers));
+                int starHits = countHits(item.stars, new HashSet<>(draw.stars));
+                card.addView(label(draw.date + ": " + numHits + " núm. + " + starHits + " est.",
+                        12, (numHits > 0 || starHits > 0) ? MATCH_COLOR : MUTED, numHits >= 2));
+            }
+            if (listed == 0) {
+                card.addView(label("Aún no hay sorteos posteriores a cuando la guardaste.",
+                        12, MUTED, false));
+            }
+        }
         return pageLayout;
     }
 
@@ -1578,50 +1821,6 @@ public final class MainActivity extends Activity {
         return card;
     }
 
-    private void addFrequencySection(LinearLayout parent, String title, final int[] frequencies,
-                                     final boolean hottest, int limit, boolean stars,
-                                     FrequencyProfile profile) {
-        addGap(parent, 12);
-        LinearLayout card = section(parent);
-        card.addView(label(title, 17, hottest ? HOT_COLOR : COLD_COLOR, true));
-        addGap(card, 10);
-        List<Integer> values = stars ? profile.rankedStarsDesc : profile.rankedNumbersDesc;
-        List<Integer> ordered = new ArrayList<>(values);
-        if (!hottest) {
-            ordered = rankedValues(frequencies, stars ? 12 : 50, stars ? 12 : 50, false);
-        }
-        int count = Math.min(limit, ordered.size());
-        for (int start = 0; start < count; start += 5) {
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            for (int i = start; i < start + 5; i++) {
-                if (i < count) {
-                    int value = ordered.get(i);
-                    LinearLayout cell = new LinearLayout(this);
-                    cell.setOrientation(LinearLayout.VERTICAL);
-                    cell.setGravity(Gravity.CENTER);
-                    int temp = temperatureOf(value, stars, profile);
-                    TextView ball = ball(value, stars, tempBorderColor(temp), temp != TEMP_NEUTRAL ? 2 : 0);
-                    cell.addView(ball, new LinearLayout.LayoutParams(dp(38), dp(38)));
-                    TextView frequency = label(frequencies[value] + " veces", 10, MUTED, false);
-                    frequency.setGravity(Gravity.CENTER);
-                    LinearLayout.LayoutParams frequencyParams = new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    frequencyParams.topMargin = dp(4);
-                    cell.addView(frequency, frequencyParams);
-                    row.addView(cell, new LinearLayout.LayoutParams(0,
-                            ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-                } else {
-                    row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-                }
-            }
-            LinearLayout.LayoutParams rowParams = matchWrap();
-            if (start > 0) {
-                rowParams.topMargin = dp(10);
-            }
-            card.addView(row, rowParams);
-        }
-    }
 
     private void generate(String method) {
         List<Draw> draws = activeDraws();
@@ -2346,7 +2545,8 @@ public final class MainActivity extends Activity {
                 JSONObject item = array.getJSONObject(i);
                 saved.add(new SavedCombination(item.getString("label"),
                         readNumberArray(item.getJSONArray("numbers")),
-                        readNumberArray(item.getJSONArray("stars"))));
+                        readNumberArray(item.getJSONArray("stars")),
+                        item.optString("saved_at", "")));
             }
         } catch (JSONException exception) {
             throw new IllegalStateException("No se pudieron cargar las combinaciones guardadas.", exception);
@@ -2361,6 +2561,7 @@ public final class MainActivity extends Activity {
                 item.put("label", combination.label);
                 item.put("numbers", new JSONArray(combination.numbers));
                 item.put("stars", new JSONArray(combination.stars));
+                item.put("saved_at", combination.savedAt);
                 array.put(item);
             } catch (JSONException exception) {
                 throw new IllegalStateException("No se pudo guardar una combinación.", exception);
@@ -2371,76 +2572,13 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private boolean isPinEnabled() {
-        return preferences.getBoolean(PIN_ENABLED, true);
-    }
 
-    private void setPinEnabled(boolean enabled) {
-        if (!preferences.edit().putBoolean(PIN_ENABLED, enabled).commit()) {
-            throw new IllegalStateException("No se pudo actualizar la configuración del PIN.");
-        }
-    }
 
-    private boolean hasPin() {
-        return preferences.contains(PIN_SALT) && preferences.contains(PIN_HASH);
-    }
 
-    private void storePin(String pin) {
-        byte[] salt = new byte[16];
-        new SecureRandom().nextBytes(salt);
-        byte[] hash = derivePinHash(pin, salt, PIN_HASH_ITERATIONS);
-        boolean stored = preferences.edit()
-                .putString(PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
-                .putString(PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
-                .putInt(PIN_ITERATIONS, PIN_HASH_ITERATIONS)
-                .commit();
-        if (!stored) {
-            throw new IllegalStateException("No se pudo guardar el PIN.");
-        }
-    }
 
-    private boolean verifyPin(String pin) {
-        if (!hasPin()) {
-            return false;
-        }
-        byte[] salt = Base64.decode(preferences.getString(PIN_SALT, ""), Base64.NO_WRAP);
-        byte[] expected = Base64.decode(preferences.getString(PIN_HASH, ""), Base64.NO_WRAP);
-        int iterations = preferences.getInt(PIN_ITERATIONS, PIN_HASH_ITERATIONS_LEGACY);
-        boolean valid = MessageDigest.isEqual(expected, derivePinHash(pin, salt, iterations));
-        if (valid && iterations != PIN_HASH_ITERATIONS) {
-            storePin(pin);
-        }
-        return valid;
-    }
 
-    private byte[] derivePinHash(String pin, byte[] salt, int iterations) {
-        PBEKeySpec spec = new PBEKeySpec(pin.toCharArray(), salt, iterations, 256);
-        try {
-            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).getEncoded();
-        } catch (GeneralSecurityException exception) {
-            throw new IllegalStateException("No se pudo verificar el PIN con el cifrado del dispositivo.", exception);
-        } finally {
-            spec.clearPassword();
-        }
-    }
 
-    private boolean isValidPin(String pin) {
-        return pin != null && pin.matches("[0-9]{4,8}");
-    }
 
-    private EditText pinField(String hint) {
-        EditText field = new EditText(this);
-        field.setSingleLine(true);
-        field.setHint(hint);
-        field.setHintTextColor(MUTED);
-        field.setTextColor(WHITE);
-        field.setGravity(Gravity.CENTER);
-        field.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
-        field.setPadding(dp(14), dp(8), dp(14), dp(8));
-        field.setBackground(rounded(PANEL, 12, BORDER));
-        return field;
-    }
 
     private ScrollView scrollView(LinearLayout pageLayout) {
         ScrollView scroll = new ScrollView(this);
@@ -2620,11 +2758,18 @@ public final class MainActivity extends Activity {
         final String label;
         final List<Integer> numbers;
         final List<Integer> stars;
+        final String savedAt;
 
         SavedCombination(String label, List<Integer> numbers, List<Integer> stars) {
+            this(label, numbers, stars,
+                    new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date()));
+        }
+
+        SavedCombination(String label, List<Integer> numbers, List<Integer> stars, String savedAt) {
             this.label = label;
             this.numbers = numbers;
             this.stars = stars;
+            this.savedAt = savedAt;
         }
     }
 }
