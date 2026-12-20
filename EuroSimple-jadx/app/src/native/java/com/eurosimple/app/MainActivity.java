@@ -1322,55 +1322,23 @@ public final class MainActivity extends FragmentActivity {
     private LinearLayout buildVerifyPage() {
         LinearLayout pageLayout = pageLayout();
         pageLayout.addView(label("Verificar apuestas guardadas", 22, WHITE, true));
-        pageLayout.addView(label("Aciertos de tus combinaciones guardadas en los sorteos posteriores a cuando las guardaste.", 13, MUTED, false));
         addGap(pageLayout, 10);
         if (saved.isEmpty()) {
             LinearLayout empty = section(pageLayout);
-            empty.addView(label("Todavía no tienes combinaciones guardadas. Guárdalas en Guardadas o en el boleto y aparecerán aquí para verificarlas.", 15, MUTED, false));
+            empty.addView(label("Todavía no tienes combinaciones guardadas.", 15, MUTED, false));
             return pageLayout;
         }
         List<Draw> draws = activeDraws();
-        FrequencyProfile profile = cachedProfile();
         for (SavedCombination item : saved) {
             LinearLayout card = section(pageLayout);
             card.addView(label(item.label, 16, WHITE, true));
-            boolean sinceSaved = !item.savedAt.isEmpty();
-            addGap(card, 4);
-            card.addView(label(sinceSaved
-                    ? "Guardada el " + item.savedAt : "Guardada antes de esta función", 12, MUTED, false));
-            addGap(card, 8);
-            addTemperatureBalls(card, item.numbers, false, profile);
-            addGap(card, 8);
-            addTemperatureBalls(card, item.stars, true, profile);
-            addGap(card, 10);
-            card.addView(label(sinceSaved
-                    ? "Sorteos posteriores a su guardado:"
-                    : "Verificación histórica (últimos sorteos):", 12, GOLD, true));
             int listed = 0;
             for (Draw draw : draws) {
-                if ((sinceSaved && draw.date.compareTo(item.savedAt) <= 0) || listed >= 8) {
+                if (draw.date.compareTo(item.savedAt) <= 0 || listed >= 8) {
                     break;
                 }
                 listed++;
                 addDrawHitsLine(card, item, draw);
-            }
-            if (listed == 0) {
-                if (sinceSaved) {
-                    card.addView(label("Aún no hay sorteos posteriores a tu guardado. "
-                            + "Mostramos los últimos disponibles:", 12, MUTED, false));
-                }
-                int recent = 0;
-                for (Draw draw : draws) {
-                    if (recent >= 5) {
-                        break;
-                    }
-                    recent++;
-                    addDrawHitsLine(card, item, draw);
-                }
-                if (recent == 0) {
-                    card.addView(label("No hay sorteos disponibles para verificar.",
-                            12, MUTED, false));
-                }
             }
         }
         return pageLayout;
@@ -2364,17 +2332,26 @@ public final class MainActivity extends FragmentActivity {
 
     private void readSavedCombinations() {
         String json = preferences.getString(SAVED_COMBINATIONS, "[]");
+        boolean migrated = false;
         try {
             JSONArray array = new JSONArray(json);
+            String today = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date());
             for (int i = 0; i < array.length(); i++) {
                 JSONObject item = array.getJSONObject(i);
+                String savedAt = item.optString("saved_at", "");
+                if (savedAt.isEmpty()) {
+                    savedAt = today;
+                    migrated = true;
+                }
                 saved.add(new SavedCombination(item.getString("label"),
                         readNumberArray(item.getJSONArray("numbers")),
-                        readNumberArray(item.getJSONArray("stars")),
-                        item.optString("saved_at", "")));
+                        readNumberArray(item.getJSONArray("stars")), savedAt));
             }
         } catch (JSONException exception) {
             throw new IllegalStateException("No se pudieron cargar las combinaciones guardadas.", exception);
+        }
+        if (migrated) {
+            persistSavedCombinations();
         }
     }
 
