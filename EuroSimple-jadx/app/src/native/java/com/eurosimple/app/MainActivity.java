@@ -612,38 +612,6 @@ public final class MainActivity extends FragmentActivity {
         renderPage();
     }
 
-    private void schedulePagesPrebuild() {
-        Handler handler = new Handler(Looper.getMainLooper());
-        int[] pagesToBuild = {PAGE_BOLETO, PAGE_HISTORY, PAGE_SAVED, PAGE_VERIFY};
-        for (int i = 0; i < pagesToBuild.length; i++) {
-            final int targetPage = pagesToBuild[i];
-            handler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    if (isFinishing() || isDestroyed() || showingPin || content == null) {
-                        return;
-                    }
-                    if (page == targetPage || pageCache[targetPage] != null) {
-                        return;
-                    }
-                    switch (targetPage) {
-                        case PAGE_BOLETO:
-                            pageCache[targetPage] = scrollView(buildBoletoPage());
-                            break;
-                        case PAGE_HISTORY:
-                            pageCache[targetPage] = scrollView(buildHistoryPage());
-                            break;
-                        case PAGE_SAVED:
-                            pageCache[targetPage] = scrollView(buildSavedPage());
-                            break;
-                        case PAGE_VERIFY:
-                            pageCache[targetPage] = scrollView(buildVerifyPage());
-                            break;
-                    }
-                }
-            }, 500 + i * 600);
-        }
-    }
 
     private void renderPage() {
         renderPage(true);
@@ -666,40 +634,31 @@ public final class MainActivity extends FragmentActivity {
         navigation.removeAllViews();
 
         View pageView = pageCache[page];
-        if (pageView == null) {
-            switch (page) {
-                case PAGE_GENERATE:
-                    LinearLayout generateLayout = buildGeneratePage();
-                    pageView = scrollView(generateLayout);
-                    if (pendingScrollToResults) {
-                        pendingScrollToResults = false;
-                        final ScrollView generateScroll = (ScrollView) pageView;
-                        final View resultsCard = generateLayout.findViewWithTag("generated_results");
-                        if (resultsCard != null) {
-                            generateScroll.post(new Runnable() {
-                                @Override
-                                public void run() {
-                                    generateScroll.smoothScrollTo(0, Math.max(0, resultsCard.getTop() - dp(8)));
-                                }
-                            });
-                        }
+        if (pageView == null && !refresh) {
+            TextView loading = label("Cargando...", 14, MUTED, false);
+            loading.setGravity(Gravity.CENTER);
+            content.addView(loading, matchWrap());
+            renderNavigation();
+            final int targetPage = page;
+            content.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (page != targetPage || content == null) {
+                        return;
                     }
-                    break;
-                case PAGE_BOLETO:
-                    pageView = scrollView(buildBoletoPage());
-                    break;
-                case PAGE_HISTORY:
-                    pageView = scrollView(buildHistoryPage());
-                    break;
-                case PAGE_SAVED:
-                    pageView = scrollView(buildSavedPage());
-                    break;
-                case PAGE_VERIFY:
-                    pageView = scrollView(buildVerifyPage());
-                    break;
-                default:
-                    throw new IllegalStateException("Pestaña desconocida: " + page);
-            }
+                    View built = pageCache[targetPage];
+                    if (built == null) {
+                        built = buildPage(targetPage);
+                        pageCache[targetPage] = built;
+                    }
+                    content.removeAllViews();
+                    content.addView(built);
+                }
+            }, 80);
+            return;
+        }
+        if (pageView == null) {
+            pageView = buildPage(page);
             pageCache[page] = pageView;
         } else {
             pendingScrollToResults = false;
@@ -714,7 +673,48 @@ public final class MainActivity extends FragmentActivity {
                 }
             });
         }
+        renderNavigation();
+    }
 
+    private View buildPage(int targetPage) {
+        View pageView;
+        switch (targetPage) {
+            case PAGE_GENERATE:
+                LinearLayout generateLayout = buildGeneratePage();
+                pageView = scrollView(generateLayout);
+                if (pendingScrollToResults) {
+                    pendingScrollToResults = false;
+                    final ScrollView generateScroll = (ScrollView) pageView;
+                    final View resultsCard = generateLayout.findViewWithTag("generated_results");
+                    if (resultsCard != null) {
+                        generateScroll.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                generateScroll.smoothScrollTo(0, Math.max(0, resultsCard.getTop() - dp(8)));
+                            }
+                        });
+                    }
+                }
+                break;
+            case PAGE_BOLETO:
+                pageView = scrollView(buildBoletoPage());
+                break;
+            case PAGE_HISTORY:
+                pageView = scrollView(buildHistoryPage());
+                break;
+            case PAGE_SAVED:
+                pageView = scrollView(buildSavedPage());
+                break;
+            case PAGE_VERIFY:
+                pageView = scrollView(buildVerifyPage());
+                break;
+            default:
+                throw new IllegalStateException("Pestaña desconocida: " + targetPage);
+        }
+        return pageView;
+    }
+
+    private void renderNavigation() {
         String[] names = {"Generar", "Boleto", "Historial", "Guardadas", "Verificar"};
         for (int i = 0; i < names.length; i++) {
             final int selected = i;
@@ -730,9 +730,6 @@ public final class MainActivity extends FragmentActivity {
                     renderPage(false);
                 }
             });
-        }
-        if (refresh) {
-            schedulePagesPrebuild();
         }
     }
 
